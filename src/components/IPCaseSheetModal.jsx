@@ -8,6 +8,7 @@ import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerBut
 import TreatmentItemsList from './TreatmentItemsList';
 import MedicineTable from './MedicineTable';
 import { useWritingCheck } from './useWritingCheck';
+import { useDictation } from './useDictation';
 import { useAutosave } from './useAutosave';
 import EntryFormHeader from './EntryFormHeader';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
@@ -166,11 +167,12 @@ const Field = ({ label, value, onChange, placeholder, type = 'text', readOnly = 
 
 const TextArea = ({ label, value, onChange, rows = 3, placeholder, actions, fromOP = false }) => {
   const wc = useWritingCheck(value, onChange);
+  const dict = useDictation(value, onChange);
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
         <label className="block text-sm font-semibold text-gray-700">{label}{fromOP && <FromOPTag />}</label>
-        <div className="flex items-center gap-1">{actions}{wc.button}</div>
+        <div className="flex items-center gap-1">{actions}{dict.button}{wc.button}</div>
       </div>
       <textarea
         rows={rows}
@@ -181,6 +183,7 @@ const TextArea = ({ label, value, onChange, rows = 3, placeholder, actions, from
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
       />
+      {dict.panel}
       {wc.panel}
     </div>
   );
