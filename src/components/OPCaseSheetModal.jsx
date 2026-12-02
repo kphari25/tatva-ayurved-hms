@@ -9,6 +9,7 @@ import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerBut
 import TreatmentItemsList from './TreatmentItemsList';
 import MedicineTable from './MedicineTable';
 import { useWritingCheck } from './useWritingCheck';
+import { useDictation } from './useDictation';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
 import InvestigationAttachments from './InvestigationAttachments';
 import { summarizeMedicineItems, buildMedicineItemsTableHTML } from '../lib/medicineSummary';
@@ -154,11 +155,12 @@ const SelectField = ({ label, value, onChange, options }) => (
 
 const TextArea = ({ label, value, onChange, rows = 3, placeholder, actions }) => {
   const wc = useWritingCheck(value, onChange);
+  const dict = useDictation(value, onChange);
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
         <label className="block text-sm font-semibold text-gray-700">{label}</label>
-        <div className="flex items-center gap-1">{actions}{wc.button}</div>
+        <div className="flex items-center gap-1">{actions}{dict.button}{wc.button}</div>
       </div>
       <textarea
         rows={rows}
@@ -169,6 +171,7 @@ const TextArea = ({ label, value, onChange, rows = 3, placeholder, actions }) =>
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
       />
+      {dict.panel}
       {wc.panel}
     </div>
   );
