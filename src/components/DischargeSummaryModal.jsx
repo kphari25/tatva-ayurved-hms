@@ -305,6 +305,9 @@ const buildPrintHTML = (rawPatient, rawForm, letterhead = false, rawDoctorInfo =
   const address = [patient?.address, patient?.city, patient?.state, patient?.pincode].filter(Boolean).join(', ').toUpperCase();
   const age = patient?.age || '';
   const gender = patient?.gender?.[0]?.toUpperCase() || '';
+  // OP discharge summaries omit the "Prepared & Verified by" block — only the
+  // doctor's name/signature on the right.
+  const isIPPatient = patient?.patient_type === 'IP' || !!patient?.ip_number;
 
   const admDate = form.admission_date ? new Date(form.admission_date).toLocaleDateString('en-IN') : '';
   const disDate = form.discharge_date ? new Date(form.discharge_date).toLocaleDateString('en-IN') : '';
@@ -581,12 +584,12 @@ ${form.remarks ? `<div class="section-title">Remarks</div><p>${form.remarks}</p>
 </div>
 
 <!-- FOOTER -->
-<div class="footer">
-  <div class="prepared-by">
+<div class="footer"${isIPPatient ? '' : ' style="justify-content:flex-end;"'}>
+  ${isIPPatient ? `<div class="prepared-by">
     <strong>Prepared &amp; Verified by:</strong><br>
     ${HOSPITAL.preparedBy.replace(/\n/g, '<br>')}
     <br>📞 ${HOSPITAL.phone} | 🌐 ${HOSPITAL.website}
-  </div>
+  </div>` : ''}
   <div class="sig-block">
     <div class="sig-line"></div>
     ${doctorInfo.name ? `<p class="doctor-name">Dr. ${doctorInfo.name}</p>` : ''}
