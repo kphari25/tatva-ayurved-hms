@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Search, X } from 'lucide-react';
+import { ArrowLeft, Search, Trash2, X } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES } from '../lib/gstCategories';
+import { getCurrentUser, isAdminUser } from '../lib/expenses';
+import { checkBillDeletion, deleteBill } from '../lib/purchaseBillDelete';
 
 // 'YYYY-MM-DD' → 'DD-MM-YYYY'
 const fmtDate = (d) => (d ? String(d).split('T')[0].split('-').reverse().join('-') : '');
@@ -24,12 +26,16 @@ const Detail = ({ label, value }) => (
   </div>
 );
 
-// Read-only recall of invoices saved from the Manual Entry grid.
-const PurchaseBillViewer = ({ columns, onClose }) => {
+// Recall of invoices saved from the Manual Entry grid. Admins can delete one,
+// which also takes its stock back out of inventory.
+const PurchaseBillViewer = ({ columns, onClose, onDeleted }) => {
   const [bills, setBills] = useState(null);
   const [error, setError] = useState('');
   const [term, setTerm] = useState('');
   const [selected, setSelected] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [notice, setNotice] = useState('');
+  const isAdmin = isAdminUser(getCurrentUser());
 
   useEffect(() => {
     getDocs(collection(db, 'purchase_bills'))
@@ -41,6 +47,37 @@ const PurchaseBillViewer = ({ columns, onClose }) => {
         setError('Could not load invoices: ' + err.message);
       });
   }, []);
+
+  const open = (bill) => { setError(''); setNotice(''); setSelected(bill); };
+
+  const handleDelete = async () => {
+    const label = selected.header.invoice_no || selected.header.ref_no || '(no number)';
+    try {
+      setDeleting(true);
+      setError('');
+      const plan = await checkBillDeletion(selected);
+      if (plan.blockers.length) {
+        setError(`Invoice ${label} cannot be deleted:\n${plan.blockers.join('\n')}`);
+        return;
+      }
+      const list = (title, names) => (names.length ? `\n\n${title}\n• ${names.join('\n• ')}` : '');
+      const ok = window.confirm(`Delete invoice ${label}? This cannot be undone.`
+        + list('Its quantities will be taken out of stock for:', plan.changes.filter(c => !c.remove).map(c => c.name))
+        + list('These were first added by this invoice and will be removed from inventory:', plan.changes.filter(c => c.remove).map(c => c.name))
+        + list('Already gone from inventory, so there is no stock to take back:', plan.missing));
+      if (!ok) return;
+      await deleteBill(selected, plan);
+      setBills(prev => prev.filter(b => b.id !== selected.id));
+      setSelected(null);
+      setNotice(`Invoice ${label} deleted.`);
+      onDeleted?.();
+    } catch (err) {
+      console.error('Deleting the invoice failed:', err);
+      setError('Could not delete the invoice: ' + err.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const q = term.trim().toLowerCase();
   const matches = (bills || []).filter(b => !q || [b.header.invoice_no, b.header.ref_no, b.header.party]
@@ -55,14 +92,22 @@ const PurchaseBillViewer = ({ columns, onClose }) => {
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
           <div className="flex items-center gap-3">
             {selected && (
-              <button onClick={() => setSelected(null)} className="p-1 text-gray-500 hover:text-gray-800" title="Back to list"><ArrowLeft className="w-5 h-5" /></button>
+              <button onClick={() => { setError(''); setSelected(null); }} className="p-1 text-gray-500 hover:text-gray-800" title="Back to list"><ArrowLeft className="w-5 h-5" /></button>
             )}
             <h3 className="text-lg font-bold text-gray-800">{selected ? `Invoice ${h.invoice_no || h.ref_no || '(no number)'}` : 'Find Invoice'}</h3>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-500 hover:text-gray-800" title="Close"><X className="w-5 h-5" /></button>
+          <div className="flex items-center gap-2">
+            {selected && isAdmin && (
+              <button onClick={handleDelete} disabled={deleting} className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-700 border border-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50">
+                <Trash2 className="w-4 h-4" /> {deleting ? 'Please wait...' : 'Delete Invoice'}
+              </button>
+            )}
+            <button onClick={onClose} className="p-2 text-gray-500 hover:text-gray-800" title="Close"><X className="w-5 h-5" /></button>
+          </div>
         </div>
 
-        {error && <p className="mx-6 mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">{error}</p>}
+        {error && <p className="mx-6 mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800 whitespace-pre-line">{error}</p>}
+        {notice && !selected && <p className="mx-6 mt-3 p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-800">{notice}</p>}
 
         {!selected ? (
           <>
@@ -73,7 +118,7 @@ const PurchaseBillViewer = ({ columns, onClose }) => {
                   autoFocus
                   value={term}
                   onChange={e => setTerm(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) setSelected(matches[0]); }}
+                  onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) open(matches[0]); }}
                   placeholder="Invoice No, Ref. No or supplier"
                   className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
                 />
@@ -93,7 +138,7 @@ const PurchaseBillViewer = ({ columns, onClose }) => {
                   </thead>
                   <tbody>
                     {matches.map(b => (
-                      <tr key={b.id} onClick={() => setSelected(b)} className="cursor-pointer hover:bg-blue-50">
+                      <tr key={b.id} onClick={() => open(b)} className="cursor-pointer hover:bg-blue-50">
                         <td className={td}>
                           <button className="text-blue-700 font-medium hover:underline">{b.header.invoice_no || '—'}</button>
                         </td>

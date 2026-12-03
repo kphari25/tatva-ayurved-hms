@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Plus, Save, X, Package, Trash2, AlertCircle, Search } from 'lucide-react';
-import { addDoc, collection, doc, getDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
 import PurchaseRibbon from './PurchaseRibbon';
@@ -50,16 +50,26 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
   const [errorIds, setErrorIds] = useState(new Set());
   const gridRef = useRef(null);
   const [showBills, setShowBills] = useState(false);
+  // Set when an invoice is deleted, so closing reloads the inventory list behind.
+  const stockChanged = useRef(false);
+  const close = () => (stockChanged.current && onSuccess ? onSuccess() : onClose?.());
   // Existing inventory, for name autocomplete (same source AddMedicine uses).
   const [inventory, setInventory] = useState([]);
   // { rowId, rowIdx, rect, list, index } while the Medicine Name dropdown is open.
   const [sugg, setSugg] = useState(null);
 
-  useEffect(() => {
-    getDocs(collection(db, 'inventory'))
-      .then(snap => setInventory(snap.docs.map(d => ({ ...d.data(), _id: d.id }))))
-      .catch(err => console.error('Error loading inventory for autocomplete:', err));
-  }, []);
+  const loadInventory = () => getDocs(collection(db, 'inventory'))
+    .then(snap => setInventory(snap.docs.map(d => ({ ...d.data(), _id: d.id }))))
+    .catch(err => console.error('Error loading inventory for autocomplete:', err));
+
+  useEffect(() => { loadInventory(); }, []);
+
+  // A deleted invoice may have removed medicines that rows here still point to.
+  const handleBillDeleted = () => {
+    stockChanged.current = true;
+    setRows(prev => prev.map(r => r.existing_id ? { ...r, existing_id: '' } : r));
+    loadInventory();
+  };
 
   const focusCell = (r, c) => setTimeout(() => gridRef.current?.querySelector(`[data-cell="${r}-${c}"]`)?.focus(), 0);
 
@@ -172,6 +182,10 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       setError('');
       const user = JSON.parse(localStorage.getItem('currentUser') || '{}').email;
       const now = new Date().toISOString();
+      // Each batch notes the invoice and line that added it, so deleting the
+      // invoice can take exactly that stock back.
+      const billRef = doc(collection(db, 'purchase_bills'));
+      const billLink = (r) => ({ purchase_bill_id: billRef.id, purchase_bill_line: filled.indexOf(r) });
       // Purchase bill details from the ribbon, recorded on every batch saved here.
       const purchaseInfo = [header.party, header.invoice_no, header.ref_no].some(v => v.trim()) ? {
         vendor_name: header.party.trim(),
@@ -206,6 +220,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
             purchase_price: parseFloat(r.purchase_price),
             mrp: parseFloat(r.MRP),
             ...purchaseInfo,
+            ...billLink(r),
           });
         });
         const last = group[group.length - 1];
@@ -268,6 +283,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
               purchase_price: parseFloat(r.purchase_price),
               mrp: parseFloat(r.MRP),
               ...purchaseInfo,
+              ...billLink(r),
             }],
             is_active: true,
             prescription_required: false,
@@ -282,7 +298,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       // saved by now, so a failure here must not invite a second Save.
       let recordWarning = '';
       try {
-        await addDoc(collection(db, 'purchase_bills'), {
+        await setDoc(billRef, {
           header: { ...header },
           supply_type: supplyType(header),
           items: filled.map(r => ({
@@ -322,7 +338,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
               <p className="text-sm text-blue-100">Type directly in the grid, or paste rows copied from Excel</p>
             </div>
           </div>
-          <button onClick={onClose} className="hover:bg-blue-700 p-2 rounded"><X className="w-6 h-6" /></button>
+          <button onClick={close} className="hover:bg-blue-700 p-2 rounded"><X className="w-6 h-6" /></button>
         </div>
 
         <div className="flex gap-1 px-6 pt-3 border-b border-gray-200">
@@ -399,7 +415,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
           </button>
         </div>
 
-        {showBills && <PurchaseBillViewer columns={COLUMNS} onClose={() => setShowBills(false)} />}
+        {showBills && <PurchaseBillViewer columns={COLUMNS} onClose={() => setShowBills(false)} onDeleted={handleBillDeleted} />}
 
         {sugg && (
           <ul
@@ -422,7 +438,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
         <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
           <span className="text-sm text-gray-600">{filledCount} medicine{filledCount === 1 ? '' : 's'} entered · Blank rows are ignored · Green rows add stock to an existing item</span>
           <div className="flex gap-3">
-            <button onClick={onClose} className="px-5 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50">Cancel</button>
+            <button onClick={close} className="px-5 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50">Cancel</button>
             <button onClick={handleSave} disabled={saving || filledCount === 0} className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
               <Save className="w-4 h-4" /> {saving ? 'Saving...' : `Save ${filledCount || ''} to Inventory`}
             </button>
