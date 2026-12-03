@@ -1,8 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Save, X, Package, Trash2, AlertCircle } from 'lucide-react';
-import { collection, doc, getDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { Plus, Save, X, Package, Trash2, AlertCircle, Search } from 'lucide-react';
+import { addDoc, collection, doc, getDoc, getDocs, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
+import PurchaseRibbon from './PurchaseRibbon';
+import PurchaseBillViewer from './PurchaseBillViewer';
+import { emptyPurchaseHeader, supplyType } from '../lib/purchaseHeader';
 
 // Spreadsheet-style bulk entry for inventory. Column order here is also the
 // order cells are filled when pasting from Excel (tab-separated).
@@ -24,11 +27,11 @@ const COLUMNS = [
 ];
 
 const today = () => new Date().toISOString().split('T')[0];
-const emptyRow = () => ({
+const emptyRow = (entryDate = today()) => ({
   id: Date.now() + Math.random(),
   item_name: '', item_code: '', batch_number: '', manufacturer: '', hsn_code: '',
   purchase_price: '', MRP: '', discount_percentage: '', gst_category: '',
-  stock_quantity: '', pack_size: '', entry_date: today(), manufacturing_date: '', expiry_date: '', existing_id: '',
+  stock_quantity: '', pack_size: '', entry_date: entryDate, manufacturing_date: '', expiry_date: '', existing_id: '',
 });
 const isBlank = (r) => !r.item_name.trim() && !r.item_code.trim() && !r.purchase_price && !r.MRP && !r.stock_quantity;
 
@@ -40,11 +43,13 @@ const matchCategory = (v) => {
 };
 
 const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
-  const [rows, setRows] = useState(() => Array.from({ length: 10 }, emptyRow));
+  const [rows, setRows] = useState(() => Array.from({ length: 10 }, () => emptyRow()));
+  const [header, setHeader] = useState(() => emptyPurchaseHeader(today()));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [errorIds, setErrorIds] = useState(new Set());
   const gridRef = useRef(null);
+  const [showBills, setShowBills] = useState(false);
   // Existing inventory, for name autocomplete (same source AddMedicine uses).
   const [inventory, setInventory] = useState([]);
   // { rowId, rowIdx, rect, list, index } while the Medicine Name dropdown is open.
@@ -93,7 +98,15 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
   };
 
   const setCell = (id, key, value) => setRows(prev => prev.map(r => r.id === id ? { ...r, [key]: value } : r));
-  const addRows = (n = 5) => setRows(prev => [...prev, ...Array.from({ length: n }, emptyRow)]);
+  const addRows = (n = 5) => setRows(prev => [...prev, ...Array.from({ length: n }, () => emptyRow(header.stock_date || today()))]);
+
+  // Stock Date drives the Entry Date column; a row's date can still be changed afterwards.
+  const changeHeader = (next) => {
+    if (next.stock_date && next.stock_date !== header.stock_date) {
+      setRows(prev => prev.map(r => ({ ...r, entry_date: next.stock_date })));
+    }
+    setHeader(next);
+  };
   const removeRow = (id) => setRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev);
 
   // Enter acts like Tab: moves to the next column in the row, and from the
@@ -125,7 +138,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
     const lines = text.replace(/\r/g, '').split('\n').filter((l, i, a) => l !== '' || i < a.length - 1);
     setRows(prev => {
       const next = [...prev];
-      while (next.length < rowIdx + lines.length) next.push(emptyRow());
+      while (next.length < rowIdx + lines.length) next.push(emptyRow(header.stock_date || today()));
       lines.forEach((line, li) => {
         const row = { ...next[rowIdx + li] };
         line.split('\t').forEach((cell, ci) => {
@@ -159,6 +172,13 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       setError('');
       const user = JSON.parse(localStorage.getItem('currentUser') || '{}').email;
       const now = new Date().toISOString();
+      // Purchase bill details from the ribbon, recorded on every batch saved here.
+      const purchaseInfo = [header.party, header.invoice_no, header.ref_no].some(v => v.trim()) ? {
+        vendor_name: header.party.trim(),
+        // Ref. No is the supplier's bill number; Invoice No is the fallback.
+        vendor_invoice_number: header.ref_no.trim() || header.invoice_no.trim(),
+        purchase_header: { ...header, supply_type: supplyType(header) },
+      } : {};
       // Firestore batches cap at 500 writes.
       // Rows picked from the autocomplete add stock to that existing item
       // (new batch + summed stock, same as Goods Receipt); the rest are new items.
@@ -185,6 +205,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
             purchase_date: r.entry_date || today0,
             purchase_price: parseFloat(r.purchase_price),
             mrp: parseFloat(r.MRP),
+            ...purchaseInfo,
           });
         });
         const last = group[group.length - 1];
@@ -246,6 +267,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
               purchase_date: purchaseDate,
               purchase_price: parseFloat(r.purchase_price),
               mrp: parseFloat(r.MRP),
+              ...purchaseInfo,
             }],
             is_active: true,
             prescription_required: false,
@@ -256,7 +278,26 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
         });
         await wb.commit();
       }
-      alert(`✅ ${newRows.length} new medicine${newRows.length === 1 ? '' : 's'} added, ${topped} existing item${topped === 1 ? '' : 's'} restocked.`);
+      // Copy of the invoice as entered, for Find Invoice. Inventory is already
+      // saved by now, so a failure here must not invite a second Save.
+      let recordWarning = '';
+      try {
+        await addDoc(collection(db, 'purchase_bills'), {
+          header: { ...header },
+          supply_type: supplyType(header),
+          items: filled.map(r => ({
+            ...Object.fromEntries(COLUMNS.map(c => [c.key, r[c.key]])),
+            item_code: r.item_code.trim().toUpperCase(),
+          })),
+          total_purchase_value: Math.round(filled.reduce((sum, r) => sum + parseInt(r.stock_quantity) * parseFloat(r.purchase_price), 0) * 100) / 100,
+          created_at: now,
+          created_by: user || '',
+        });
+      } catch (err) {
+        console.error('Saving the invoice record failed:', err);
+        recordWarning = '\n\nThe stock was saved, but the invoice record was not, so it will not appear in Find Invoice. Do not enter these medicines again.';
+      }
+      alert(`✅ ${newRows.length} new medicine${newRows.length === 1 ? '' : 's'} added, ${topped} existing item${topped === 1 ? '' : 's'} restocked.${recordWarning}`);
       onSuccess?.();
       onClose?.();
     } catch (err) {
@@ -272,7 +313,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-[96vw] max-h-[92vh] flex flex-col">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-[96vw] max-h-[92vh] overflow-y-auto flex flex-col">
         <div className="bg-blue-600 text-white px-6 py-4 flex items-center justify-between rounded-t-xl">
           <div className="flex items-center gap-3">
             <Package className="w-6 h-6" />
@@ -287,7 +328,12 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
         <div className="flex gap-1 px-6 pt-3 border-b border-gray-200">
           <button onClick={onSwitchToForm} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent">Single Entry Form</button>
           <button className="px-4 py-2 text-sm font-medium text-blue-700 border-b-2 border-blue-600">Manual Entry</button>
+          <button onClick={() => { setSugg(null); setShowBills(true); }} className="ml-auto mb-2 flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-700 border border-blue-600 rounded-lg hover:bg-blue-50">
+            <Search className="w-4 h-4" /> Find Invoice
+          </button>
         </div>
+
+        <PurchaseRibbon value={header} onChange={changeHeader} />
 
         {error && (
           <div className="mx-6 mt-3 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-3">
@@ -296,7 +342,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
           </div>
         )}
 
-        <div className="flex-1 overflow-auto p-6" ref={gridRef} onScroll={() => setSugg(null)}>
+        <div className="flex-1 min-h-[180px] overflow-auto p-6" ref={gridRef} onScroll={() => setSugg(null)}>
           <table className="border-collapse text-sm">
             <thead className="sticky top-0 z-10">
               <tr className="bg-gray-100">
@@ -352,6 +398,8 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
             <Plus className="w-4 h-4" /> Add 5 more rows
           </button>
         </div>
+
+        {showBills && <PurchaseBillViewer columns={COLUMNS} onClose={() => setShowBills(false)} />}
 
         {sugg && (
           <ul
