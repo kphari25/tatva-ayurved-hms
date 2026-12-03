@@ -755,7 +755,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                     </button>
                   ))}
                 </div>
-                {printPreviewInvoice?.treatment_items?.length > 0 && (
+                {printPreviewInvoice?.charge_layout !== 'summary' && printPreviewInvoice?.treatment_items?.length > 0 && (
                   <div className="flex items-center bg-gray-100 rounded-lg p-0.5 text-xs font-medium" title="How treatments are listed on the printed invoice">
                     {[
                       { value: 'itemized', label: 'Itemized' },

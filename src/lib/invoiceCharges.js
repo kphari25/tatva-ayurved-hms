@@ -1,0 +1,34 @@
+// The charge lines of a patient invoice, shared by the Generate Invoice screen
+// and the printout so their days and amounts always agree. Medicines are billed
+// separately (Medicine Sale), so there are none here and no GST.
+
+const num = (v) => Number(v) || 0;
+const sum = (list, key) => list.reduce((total, it) => total + num(it[key]), 0);
+
+const line = (label, amount, days = null, extra = {}) => {
+  const perDay = days > 0 ? amount / days : null;
+  // A per-day rate is shown only when days × rate gives exactly the amount.
+  const exact = perDay !== null && Math.abs(Math.round(perDay * 100) - perDay * 100) < 1e-6;
+  return { label, amount, days: days > 0 ? days : null, rate: exact ? perDay : null, ...extra };
+};
+
+export const buildChargeLines = (d) => {
+  const ip = d.invoice_type === 'IP';
+  const stayDays = ip ? num(d.days) : 0;
+  const treatments = d.treatment_items || [];
+  const treatmentDays = new Set(treatments.map(t => t.date).filter(Boolean)).size;
+  const dietPerDay = num(d.patient_mess_per_day) + num(d.bystander_mess_per_day);
+
+  return [
+    line('Registration Fee', num(d.registration_fee), null, { alreadyPaid: !!d.reg_fee_already_paid }),
+    line(d.room_type ? `Room Rent (${d.room_type})` : 'Room Rent', num(d.room_rent) * stayDays, stayDays),
+    line("Doctor's Fees", num(d.doctor_fees), stayDays),
+    line('Treatment Charges', sum(treatments, 'price'), treatmentDays),
+    line('Diet Charges', ip ? dietPerDay * num(d.mess_days) : 0, ip ? num(d.mess_days) : 0),
+    // The rest appear only when an amount has been entered.
+    line('Nursing Fees', num(d.nursing_fees)),
+    line('Consultation Fee', num(d.consultation_fees)),
+    line('Lab Test Charges', num(d.lab_test_charges)),
+    ...(d.additional_charges || []).map(c => line(c.label || 'Additional Charge', num(c.amount))),
+  ].filter(l => l.amount > 0);
+};
