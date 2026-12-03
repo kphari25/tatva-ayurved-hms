@@ -3,6 +3,8 @@ import { ArrowLeft, Search, Trash2, X } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES } from '../lib/gstCategories';
+import { COLUMNS } from '../lib/manualEntryColumns';
+import { isBillOfBatch } from '../lib/purchaseBillPlan';
 import { getCurrentUser, isAdminUser } from '../lib/expenses';
 import { checkBillDeletion, deleteBill } from '../lib/purchaseBillDelete';
 
@@ -27,8 +29,9 @@ const Detail = ({ label, value }) => (
 );
 
 // Recall of invoices saved from the Manual Entry grid. Admins can delete one,
-// which also takes its stock back out of inventory.
-const PurchaseBillViewer = ({ columns, onClose, onDeleted }) => {
+// which also takes its stock back out of inventory. Given a batch from an
+// inventory item, it opens straight on the invoice that added it.
+const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
   const [bills, setBills] = useState(null);
   const [error, setError] = useState('');
   const [term, setTerm] = useState('');
@@ -39,14 +42,21 @@ const PurchaseBillViewer = ({ columns, onClose, onDeleted }) => {
 
   useEffect(() => {
     getDocs(collection(db, 'purchase_bills'))
-      .then(snap => setBills(snap.docs
-        .map(d => ({ ...d.data(), id: d.id }))
-        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))))
+      .then(snap => {
+        const loaded = snap.docs
+          .map(d => ({ ...d.data(), id: d.id }))
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+        setBills(loaded);
+        if (!batch) return;
+        const match = loaded.find(b => isBillOfBatch(b, batch));
+        if (match) setSelected(match);
+        else setError('The invoice for this batch was not found. It may have been deleted.');
+      })
       .catch(err => {
         console.error('Error loading purchase bills:', err);
         setError('Could not load invoices: ' + err.message);
       });
-  }, []);
+  }, [batch]);
 
   const open = (bill) => { setError(''); setNotice(''); setSelected(bill); };
 
@@ -180,14 +190,14 @@ const PurchaseBillViewer = ({ columns, onClose, onDeleted }) => {
                 <thead>
                   <tr className="bg-gray-100">
                     <th className={th}>#</th>
-                    {columns.map(c => <th key={c.key} className={th}>{c.label}</th>)}
+                    {COLUMNS.map(c => <th key={c.key} className={th}>{c.label}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {selected.items.map((line, i) => (
                     <tr key={i}>
                       <td className={`${td} text-gray-400`}>{i + 1}</td>
-                      {columns.map(c => <td key={c.key} className={`${td} ${c.type === 'number' ? 'text-right' : ''}`}>{cellText(line, c)}</td>)}
+                      {COLUMNS.map(c => <td key={c.key} className={`${td} ${c.type === 'number' ? 'text-right' : ''}`}>{cellText(line, c)}</td>)}
                     </tr>
                   ))}
                 </tbody>

@@ -5,13 +5,18 @@ const norm = (v) => String(v ?? '').trim().toLowerCase();
 const sameItem = (item, line) => norm(item.item_name) === norm(line.item_name) || norm(item.item_code) === norm(line.item_code);
 const round2 = (n) => Math.round(n * 100) / 100;
 
+const sameHeader = (batch, bill) => !!batch.purchase_header
+  && ['invoice_no', 'ref_no', 'party', 'invoice_date'].every(k => batch.purchase_header[k] === bill.header[k]);
+
+// Whether a Manual Entry invoice is the one that added this batch.
+export const isBillOfBatch = (bill, batch) =>
+  (batch.purchase_bill_id ? batch.purchase_bill_id === bill.id : sameHeader(batch, bill));
+
 // Batches saved with a purchase_bill_id match exactly. Invoices saved before
 // that existed are matched on the bill details and batch values instead.
 const isBatchOfLine = (batch, item, bill, line, lineIndex) => {
   if (batch.purchase_bill_id) return batch.purchase_bill_id === bill.id && batch.purchase_bill_line === lineIndex;
-  const h = batch.purchase_header;
-  return !!h
-    && ['invoice_no', 'ref_no', 'party', 'invoice_date'].every(k => h[k] === bill.header[k])
+  return sameHeader(batch, bill)
     && norm(item.item_name) === norm(line.item_name)
     && norm(batch.batch_number) === norm(line.batch_number)
     && Number(batch.purchase_price) === parseFloat(line.purchase_price)
