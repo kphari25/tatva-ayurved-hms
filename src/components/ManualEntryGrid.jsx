@@ -3,32 +3,16 @@ import { Plus, Save, X, Package, Trash2, AlertCircle, Search } from 'lucide-reac
 import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
+import { COLUMNS } from '../lib/manualEntryColumns';
 import PurchaseRibbon from './PurchaseRibbon';
 import PurchaseBillViewer from './PurchaseBillViewer';
 import { emptyPurchaseHeader, supplyType } from '../lib/purchaseHeader';
 
-// Spreadsheet-style bulk entry for inventory. Column order here is also the
-// order cells are filled when pasting from Excel (tab-separated).
-const COLUMNS = [
-  { key: 'item_name', label: 'Medicine Name', width: 'min-w-[200px]' },
-  { key: 'item_code', label: 'Item Code', width: 'min-w-[110px]' },
-  { key: 'batch_number', label: 'Batch Code', width: 'min-w-[110px]' },
-  { key: 'manufacturer', label: 'Manufacturer', width: 'min-w-[150px]' },
-  { key: 'hsn_code', label: 'HSN Code', width: 'min-w-[100px]' },
-  { key: 'purchase_price', label: 'Purchase Price', type: 'number', width: 'min-w-[110px]' },
-  { key: 'MRP', label: 'MRP', type: 'number', width: 'min-w-[90px]' },
-  { key: 'discount_percentage', label: 'Discount %', type: 'number', width: 'min-w-[90px]' },
-  { key: 'gst_category', label: 'GST Category', type: 'select', width: 'min-w-[200px]' },
-  { key: 'stock_quantity', label: 'Stock Qty', type: 'number', width: 'min-w-[90px]' },
-  { key: 'pack_size', label: 'Bottle Size (ml)', type: 'number', width: 'min-w-[110px]' },
-  { key: 'entry_date', label: 'Entry Date', type: 'date', width: 'min-w-[140px]' },
-  { key: 'manufacturing_date', label: 'Mfg Date', type: 'date', width: 'min-w-[140px]' },
-  { key: 'expiry_date', label: 'Expiry Date', type: 'date', width: 'min-w-[140px]' },
-];
-
 const today = () => new Date().toISOString().split('T')[0];
+// A counter, because timestamp + random could give two rows the same id.
+let lastRowId = 0;
 const emptyRow = (entryDate = today()) => ({
-  id: Date.now() + Math.random(),
+  id: ++lastRowId,
   item_name: '', item_code: '', batch_number: '', manufacturer: '', hsn_code: '',
   purchase_price: '', MRP: '', discount_percentage: '', gst_category: '',
   stock_quantity: '', pack_size: '', entry_date: entryDate, manufacturing_date: '', expiry_date: '', existing_id: '',
@@ -415,7 +399,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
           </button>
         </div>
 
-        {showBills && <PurchaseBillViewer columns={COLUMNS} onClose={() => setShowBills(false)} onDeleted={handleBillDeleted} />}
+        {showBills && <PurchaseBillViewer onClose={() => setShowBills(false)} onDeleted={handleBillDeleted} />}
 
         {sugg && (
           <ul
