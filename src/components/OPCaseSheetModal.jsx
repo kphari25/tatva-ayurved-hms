@@ -19,7 +19,7 @@ import { handleContainerEnter, focusFirstField } from '../lib/formKeyNav';
 import { formatDateOnly, addDaysToDateString } from '../lib/formatDate';
 import { calculateBMI } from '../lib/bmi';
 import PrintSectionModal from './PrintSectionModal';
-import ActivityHistoryDownload from './ActivityHistoryDownload';
+import TreatmentHistoryButton from './TreatmentHistoryButton';
 
 const PRINT_SECTIONS = [
   { id: 'assessment', label: 'Initial Assessment' },
@@ -1042,7 +1042,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
               {/* ── VISIT LOG ── */}
               {activeTab === 'visits' && (
                 <div className="space-y-5">
-                  <ActivityHistoryDownload patient={patient} beforeDownload={visitAutosave.flush} />
+                  <TreatmentHistoryButton patient={patient} beforeOpen={visitAutosave.flush} />
                   <div id="visit-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingVisitId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
                     <EntryFormHeader
                       title={editingVisitId ? `Editing Entry — ${fmtDate(visitForm.date)}${visitForm.time ? ` ${fmtTime12h(visitForm.time)}` : ''}` : 'Add Visit Entry'}

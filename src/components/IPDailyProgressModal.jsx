@@ -11,7 +11,7 @@ import TreatmentPickerButton from './TreatmentPickerButton';
 import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerButton';
 import TreatmentItemsList from './TreatmentItemsList';
 import MedicineTable from './MedicineTable';
-import ActivityHistoryDownload from './ActivityHistoryDownload';
+import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { useWritingCheck } from './useWritingCheck';
 import { useDictation } from './useDictation';
 import { summarizeMedicineItems } from '../lib/medicineSummary';
@@ -214,7 +214,7 @@ const IPDailyProgressModal = ({ patient, onClose }) => {
 
         <div className="p-6 space-y-6">
 
-          <ActivityHistoryDownload patient={patient} />
+          <TreatmentHistoryButton patient={patient} />
 
           {/* ── New Entry Form ── */}
           <div id="ip-progress-form" className={`bg-gray-50 border rounded-xl p-5 ${editingId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`}>
