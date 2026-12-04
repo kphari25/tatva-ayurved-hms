@@ -77,6 +77,7 @@ export const buildTherapistReport = ({ appointments = [], therapists = [], from,
       finished,
       // Where the times came from, shown against each session.
       source: finished ? 'Actual' : started ? 'End not recorded' : 'Booked',
+      corrected: started && !!a.times_corrected_by,
       assumedDuration: !finished && !(Number(a.duration_minutes) > 0),
       patient: a.patient || '',
       type: a.type || '',
