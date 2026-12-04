@@ -293,7 +293,7 @@ const TherapistLiveBoard = ({ therapists }) => {
         </div>
       </div>
 
-      <SessionTimeList sessions={sessions.filter(s => s.ids.length > 0)} isToday={isToday} />
+      <SessionTimeList sessions={sessions.filter(s => s.ids.length > 0)} isToday={isToday} isFuture={selected > today} />
 
       <div className="px-6 py-3 bg-gray-50 border-t border-gray-100 flex flex-wrap gap-4 text-xs text-gray-600">
         <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-green-100 border border-green-200" /> Free</span>

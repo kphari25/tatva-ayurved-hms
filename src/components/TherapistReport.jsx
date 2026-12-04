@@ -33,7 +33,7 @@ const exportExcel = (rows, fileLabel) => {
   }))));
   add('Sessions', rows.flatMap(t => t.days.flatMap(d => d.sessions.map(s => ({
     Therapist: t.name, Date: d.date, 'Start Time': fmtClock(s.start), 'End Time': fmtClock(s.end),
-    Patient: s.patient, Type: s.type, Status: s.status, Times: s.source, 'Duration Assumed': s.assumedDuration ? 'Yes' : '',
+    Patient: s.patient, Type: s.type, Status: s.status, Times: s.source, 'Corrected By Hand': s.corrected ? 'Yes' : '', 'Duration Assumed': s.assumedDuration ? 'Yes' : '',
   })))));
   XLSX.writeFile(book, `Therapist_Report_${fileLabel}.xlsx`);
 };
@@ -68,7 +68,7 @@ const DayRows = ({ day }) => {
                   <span className="text-gray-500">{s.type}</span>
                   <span className="text-gray-400">{s.status}</span>
                   <span className={s.source === 'Actual' ? 'text-emerald-700 font-medium' : s.source === 'Booked' ? 'text-gray-400' : 'text-orange-700 font-medium'}>
-                    {s.source === 'Actual' ? 'Actual times' : s.source === 'Booked' ? 'Booked times' : s.source}
+                    {s.source === 'Actual' ? 'Actual times' : s.source === 'Booked' ? 'Booked times' : s.source}{s.corrected ? ' (corrected)' : ''}
                   </span>
                 </li>
               ))}
