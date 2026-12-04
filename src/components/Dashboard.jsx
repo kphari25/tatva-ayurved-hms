@@ -13,6 +13,8 @@ import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import PatientRegistrationNew from './PatientRegistrationNew';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
+import DurationSelect from './DurationSelect';
+import { durationOf } from '../lib/appointmentDuration';
 
 const pad = (n) => String(n).padStart(2, '0');
 const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -141,6 +143,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     date: appointment?.date || initialDate || toDateStr(new Date()),
     time: appointment?.time || '',
     type: appointment?.type || '',
+    duration_minutes: appointment?.duration_minutes || '',
     doctorId: appointment?.doctorId || '',
     doctorName: appointment?.doctorName || '',
     therapistIds: appointment?.therapistIds || (appointment?.therapistId ? [appointment.therapistId] : []),
@@ -200,6 +203,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
         date: formData.date,
         time: formData.time,
         type: formData.type,
+        duration_minutes: formData.duration_minutes,
         doctorId: formData.doctorId,
         doctorName: formData.doctorName,
         therapistIds: formData.therapistIds,
@@ -380,6 +384,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
             </select>
           </div>
           <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} />
+          <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -447,6 +452,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
     date: initialFields?.date || toDateStr(new Date()),
     time: initialFields?.time || '',
     type: initialFields?.type || '',
+    duration_minutes: initialFields?.duration_minutes || '',
     doctorId: initialFields?.doctorId || '',
     doctorName: initialFields?.doctorName || '',
     therapistIds: initialFields?.therapistIds || [],
@@ -587,6 +593,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
             </select>
           </div>
           <TherapistMultiSelect therapists={therapists} selectedIds={fields.therapistIds} onToggle={handleToggleTherapist} />
+          <DurationSelect value={fields.duration_minutes} type={fields.type} onChange={(m) => setFields(f => ({ ...f, duration_minutes: m }))} />
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -1265,6 +1272,7 @@ const Dashboard = () => {
           date: formData.date,
           time: formData.time,
           type: formData.type,
+          duration_minutes: durationOf(formData),
           doctorId: formData.doctorId || '',
           doctorName: formData.doctorName || '',
           therapistIds: formData.therapistIds || [],
@@ -1292,6 +1300,7 @@ const Dashboard = () => {
           called_in_time: formData.calledInTime || '',
           time: formData.time,
           type: formData.type,
+          duration_minutes: durationOf(formData),
           status: 'scheduled',
           contact_status: 'called_in',
           date: formData.date,
@@ -1404,6 +1413,7 @@ const Dashboard = () => {
         called_in_time: fields.calledInTime || '',
         time: fields.time,
         type: fields.type || '',
+        duration_minutes: durationOf(fields),
         status: 'scheduled',
         contact_status: 'called_in',
         date: fields.date,
