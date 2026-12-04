@@ -1,7 +1,8 @@
 // Therapist report: sessions, daily start/end times and extra hours, worked
-// out from appointments. There is no clock-in record, so a session runs from
-// its booked time for its booked duration.
+// out from appointments. The times recorded with the Start / End buttons are
+// used when present; otherwise the booked time and duration.
 import { durationOf, toMinutes } from './appointmentDuration';
+import { actualTimes } from './sessionTimes';
 
 // Time outside these hours counts as extra hours.
 export const DUTY_START = 8 * 60;
@@ -12,11 +13,13 @@ const therapistsOf = (a) => {
   return a.therapistId ? [{ id: a.therapistId, name: a.therapistName }] : [];
 };
 
-// A session counts as performed once it is marked completed, or its time has
-// passed without being cancelled (bookings are often left as "scheduled").
+// A session counts as performed once End is pressed or it is marked completed,
+// or its time has passed without being cancelled (bookings are often left as
+// "scheduled"). One still running today is not counted yet.
 const isPerformed = (a, session, today, nowMinutes) => {
   if (a.status === 'cancelled' || a.date > today) return false;
-  if (a.status === 'completed') return true;
+  if (session.finished || a.status === 'completed') return true;
+  if (session.started && a.date === today) return false;
   return a.date < today || session.end <= nowMinutes;
 };
 
@@ -61,19 +64,26 @@ export const buildTherapistReport = ({ appointments = [], therapists = [], from,
 
   appointments.forEach(a => {
     if (!a.date || a.date < from || a.date > to) return;
-    const start = toMinutes(a.time);
+    const actual = actualTimes(a);
+    const start = actual.start ?? toMinutes(a.time);
     if (start === null) return;
+    const finished = actual.end !== null;
+    const started = actual.start !== null;
     const session = {
       id: a.id,
       start,
-      end: start + durationOf(a),
-      assumedDuration: !(Number(a.duration_minutes) > 0),
+      end: actual.end ?? start + durationOf(a),
+      started,
+      finished,
+      // Where the times came from, shown against each session.
+      source: finished ? 'Actual' : started ? 'End not recorded' : 'Booked',
+      assumedDuration: !finished && !(Number(a.duration_minutes) > 0),
       patient: a.patient || '',
       type: a.type || '',
-      status: a.status || 'scheduled',
+      status: finished ? 'completed' : a.status || 'scheduled',
     };
     if (!isPerformed(a, session, today, nowMinutes)) return;
-    if (completedOnly && a.status !== 'completed') return;
+    if (completedOnly && session.status !== 'completed') return;
 
     therapistsOf(a).forEach(({ id, name }) => {
       // A therapist since removed from User Management keeps their history.

@@ -33,7 +33,7 @@ const exportExcel = (rows, fileLabel) => {
   }))));
   add('Sessions', rows.flatMap(t => t.days.flatMap(d => d.sessions.map(s => ({
     Therapist: t.name, Date: d.date, 'Start Time': fmtClock(s.start), 'End Time': fmtClock(s.end),
-    Patient: s.patient, Type: s.type, Status: s.status, 'Duration Assumed': s.assumedDuration ? 'Yes' : '',
+    Patient: s.patient, Type: s.type, Status: s.status, Times: s.source, 'Duration Assumed': s.assumedDuration ? 'Yes' : '',
   })))));
   XLSX.writeFile(book, `Therapist_Report_${fileLabel}.xlsx`);
 };
@@ -67,6 +67,9 @@ const DayRows = ({ day }) => {
                   <span>{s.patient || 'Patient'}</span>
                   <span className="text-gray-500">{s.type}</span>
                   <span className="text-gray-400">{s.status}</span>
+                  <span className={s.source === 'Actual' ? 'text-emerald-700 font-medium' : s.source === 'Booked' ? 'text-gray-400' : 'text-orange-700 font-medium'}>
+                    {s.source === 'Actual' ? 'Actual times' : s.source === 'Booked' ? 'Booked times' : s.source}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -143,8 +146,8 @@ const TherapistReport = ({ appointments, therapists, range }) => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-gray-500 max-w-3xl">
-          Therapies from {period}, taken from appointments with a therapist assigned. Times are the booked time and duration;
-          cancelled and not-yet-finished sessions are left out. Extra hours are session time before 8:00 AM or after 5:00 PM.
+          Therapies from {period}, taken from appointments with a therapist assigned. Times are those recorded with Start and End
+          on the Live board, or the booked time and duration if not recorded; cancelled and unfinished sessions are left out. Extra hours are session time before 8:00 AM or after 5:00 PM.
         </p>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={completedOnly} onChange={e => setCompletedOnly(e.target.checked)} className="rounded border-gray-300" />
