@@ -91,6 +91,7 @@ const MODULES = {
   'mess-management': { label: 'Mess Management', icon: Utensils, description: 'Assign patient meals and set meal prices' },
   'mess-expense': { label: 'Mess Expense', icon: Utensils, description: 'Kitchen expense tracking' },
   'diet-module': { label: 'Diet Plans', icon: Utensils, description: 'Patient diet plan management' },
+  accounts: { label: 'Accounts', icon: Wallet, description: 'Daily and yearly collections, day-close cash count, cash and bank book and Profit & Loss' },
   'profit-loss': { label: 'P&L Statement', icon: Receipt, description: 'Profit and loss reporting' },
   financials: { label: 'Financials', icon: Wallet, description: 'Consolidated financial ledger: revenue, medicine sales, and expenses' },
   'cash-bank-book': { label: 'Cash & Bank Book', icon: Wallet, description: 'Daily cash and bank book: receipts, payments (live from Expenses) and running balances' },
@@ -107,7 +108,7 @@ const DEFAULT_PERMISSIONS = {
   front_office: ['dashboard', 'patients', 'scheduling', 'room-management', 'leads', 'invoices', 'expenses', 'packages', 'treatment-charges', 'discharge', 'mess-management', 'reports'],
   store_admin: ['dashboard', 'inventory', 'purchase', 'expenses', 'reports'],
   kitchen_staff: ['dashboard', 'mess-management', 'mess-expense', 'diet-module'],
-  accountant: ['dashboard', 'invoices', 'expenses', 'profit-loss', 'financials', 'cash-bank-book', 'analytics', 'purchase', 'treatment-charges', 'reports']
+  accountant: ['dashboard', 'accounts', 'invoices', 'expenses', 'profit-loss', 'financials', 'cash-bank-book', 'analytics', 'purchase', 'treatment-charges', 'reports']
 };
 
 const UserManagement = () => {
