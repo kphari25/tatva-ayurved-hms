@@ -8,6 +8,9 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { clearDoctorsCache } from '../lib/doctors';
+import { todayLocalDateStr, formatDateOnly } from '../lib/formatDate';
+import { paySalary } from '../lib/billing';
+import SalaryPayDialog from './SalaryPayDialog';
 import {
   collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy
 } from 'firebase/firestore';
@@ -473,6 +476,7 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
 
   // Payroll run state
   const [payrollMonth, setPayrollMonth] = useState(currentMonth());
+  const [payingSalary, setPayingSalary] = useState(null);
 
   useEffect(() => {
     loadAll();
@@ -557,9 +561,10 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
     alert(`Payroll run complete! ${newEntries.length} payslips generated for ${payrollMonth}.`);
   };
 
-  const markPaid = async (payId) => {
-    const data = { status: 'paid', paidOn: todayStr() };
-    try { await updateDoc(doc(db, 'hr_payroll', payId), data); } catch {}
+  // Records the salary in Expenses (so cash, bank and P&L see it) and marks the
+  // payslip paid, in one step.
+  const markPaid = async (payId, details) => {
+    const data = await paySalary(payId, details);
     setPayrollHistory(prev => prev.map(p => p.id === payId ? { ...p, ...data } : p));
   };
 
@@ -788,10 +793,11 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
                               <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${entry.status === 'paid' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>
                                 {entry.status === 'paid' ? '✓ Paid' : 'Pending'}
                               </span>
+                              {entry.status === 'paid' && entry.paidOn && <div className="text-xs text-gray-400 mt-1">{formatDateOnly(entry.paidOn)}{entry.payment_mode ? ` · ${entry.payment_mode}` : ''}</div>}
                             </td>
                             <td className="px-4 py-3">
                               {entry.status !== 'paid' && (
-                                <button onClick={() => markPaid(entry.id)}
+                                <button onClick={() => setPayingSalary(entry)}
                                   className="px-3 py-1 bg-green-600 text-white rounded-lg text-xs font-semibold">
                                   Mark Paid
                                 </button>
@@ -1035,6 +1041,15 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
           existing={editLeave}
           onClose={() => { setShowLeaveModal(false); setEditLeave(null); }}
           onSave={saveLeave}
+        />
+      )}
+
+      {payingSalary && (
+        <SalaryPayDialog
+          payslip={payingSalary}
+          today={todayLocalDateStr()}
+          onSave={(details) => markPaid(payingSalary.id, details)}
+          onClose={() => setPayingSalary(null)}
         />
       )}
     </div>

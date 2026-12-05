@@ -3,6 +3,8 @@ import { IndianRupee, TrendingUp, TrendingDown, Calendar, Download, RefreshCw, C
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { categoryLabel, paymentModeLabel } from '../lib/expenses';
+import { profitLossLines, linesBetween, profitLossTotals, dayKey } from '../lib/accounts';
+import { live } from '../lib/payments';
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import * as XLSX from 'xlsx';
 import { getPLStartDate, setPLStartDate } from '../lib/appSettings';
@@ -131,239 +133,124 @@ const ProfitLoss = ({ isAdmin = false }) => {
     try {
       setLoading(true);
       const { startDate, endDate } = getDateRange();
-      const inRange = (dateVal) => {
-        if (!dateVal) return false;
-        const d = new Date(dateVal);
-        return !isNaN(d) && d >= startDate && d <= endDate;
-      };
+      const from = dateFilter === 'custom' && customStartDate ? customStartDate : dayKey(startDate);
+      const to = dateFilter === 'custom' && customEndDate ? customEndDate : dayKey(endDate);
 
       // Load all data sources
-      const [invoices, inventory, messExpenses, expenses, medicineSales] = await Promise.all([
+      const [invoices, inventory, messExpenses, expenses, medicineSales] = (await Promise.all([
         getDocs(collection(db, 'invoices')),
         getDocs(collection(db, 'inventory')),
         getDocs(collection(db, 'mess_expenses')),
         getDocs(collection(db, 'expenses')),
         getDocs(collection(db, 'medicine_sales')),
-      ]);
+      ])).map(snap => snap.docs.map(d => ({ ...d.data(), id: d.id })));
 
-      // Revenue from patient invoices (OP/IP billing) — total_amount is the
-      // authoritative billed figure already inclusive of GST/discount, so it's
-      // used as-is rather than re-summing individual charge fields.
-      let patientRevenue = 0;
-      const invoiceLines = [];
-      invoices.docs.forEach(doc => {
-        const invoice = doc.data();
-        if (!inRange(invoice.invoice_date || invoice.created_at)) return;
-        const amount = parseFloat(invoice.total_amount) || 0;
-        patientRevenue += amount;
-        invoiceLines.push({
-          Date: invoice.invoice_date || invoice.created_at,
-          Type: invoice.invoice_type || '',
-          Patient: invoice.patient_name || '',
-          'Patient No': invoice.patient_number || invoice.mrd_number || '',
-          'Treatment Charges': parseFloat(invoice.treatment_charges) || 0,
-          'Room Rent (per day)': parseFloat(invoice.room_rent) || 0,
-          Days: parseFloat(invoice.days) || 0,
-          'Registration Fee': parseFloat(invoice.registration_fee) || 0,
-          'Lab Charges': parseFloat(invoice.lab_test_charges) || 0,
-          'Doctor Fees': parseFloat(invoice.doctor_fees) || 0,
-          'Nursing Fees': parseFloat(invoice.nursing_fees) || 0,
-          GST: parseFloat(invoice.gst_amount) || 0,
-          Discount: parseFloat(invoice.discount) || 0,
-          'Total Amount': amount,
-          'Payment Mode': invoice.payment_mode || '',
-        });
-      });
+      // The figures come from the same calculation as the Financials page
+      // (lib/accounts.js); the lines below are only for the Excel export and
+      // the daily view.
+      const lines = linesBetween(
+        profitLossLines({ invoices, inventory, messExpenses, expenses, medicineSales }, plStartDate),
+        from, to,
+      );
+      const totals = profitLossTotals(lines);
+      const recordsOf = (source) => lines.filter(l => l.source === source).map(l => l.record);
 
-      // Revenue from medicine sale bills (separate from invoices in this app's data model)
-      let medicineRevenue = 0;
-      const medicineSaleLines = [];
-      medicineSales.docs.forEach(doc => {
-        const sale = doc.data();
-        if (!inRange(sale.sale_date || sale.created_at)) return;
-        const amount = parseFloat(sale.total_amount) || 0;
-        medicineRevenue += amount;
-        medicineSaleLines.push({
-          Date: sale.sale_date || sale.created_at,
-          'Bill No': sale.bill_number || '',
-          Customer: sale.customer_name || '',
-          Items: (sale.items || []).map(it => `${it.name} x${it.quantity}`).join(', '),
-          Subtotal: parseFloat(sale.subtotal) || 0,
-          GST: parseFloat(sale.gst_amount) || 0,
-          Discount: parseFloat(sale.discount) || 0,
-          'Total Amount': amount,
-          'Payment Mode': sale.payment_mode || '',
-        });
-      });
+      const patientRevenue = totals.income.op + totals.income.ip;
+      const medicineRevenue = totals.income.medicine;
+      const medicinePurchaseCost = totals.cost;
 
-      // Medicine Purchase Cost (COGS) — medicines purchased within the selected
-      // period (and on/after the P&L start date). Every receipt path (Goods
-      // Receipt, PDF invoice import, Manual Entry / restock, Add Medicine)
-      // records a dated batch on the inventory item with its quantity and
-      // purchase price, so the cost is the sum of quantity × purchase price over
-      // the batches whose purchase date falls in range (GST-exclusive, as before).
-      // A batch with no date of its own takes its item's purchase / creation date;
-      // an item with no batches at all counts its stock on hand on that date.
-      let medicinePurchaseCost = 0;
-      const inventoryLines = [];
-      inventory.docs.forEach(doc => {
-        const item = doc.data();
-        const itemDate = item.purchase_date || item.created_at || item.last_purchase_date || '';
-        const itemPrice = parseFloat(item.purchase_price ?? item.purchase_rate) || 0;
-        const batches = Array.isArray(item.batches) ? item.batches : [];
-        const purchases = batches.length > 0
-          ? batches.map(b => ({
-              batch: b.batch_number || '',
-              date: b.purchase_date || itemDate,
-              qty: parseFloat(b.quantity) || 0,
-              price: parseFloat(b.purchase_price ?? itemPrice) || 0,
-            }))
-          : [{ batch: item.batch_number || '', date: itemDate, qty: parseFloat(item.stock_quantity) || 0, price: itemPrice }];
-        purchases.forEach(pu => {
-          if (!inRange(pu.date)) return;
-          const value = pu.qty * pu.price;
-          if (!(value > 0)) return;
-          medicinePurchaseCost += value;
-          inventoryLines.push({
-            Item: item.item_name || '',
-            Batch: pu.batch,
-            'Purchase Date': typeof pu.date === 'string' ? pu.date.split('T')[0] : '',
-            Qty: pu.qty,
-            'Purchase Price': pu.price,
-            'Purchase Value': value,
-          });
-        });
-      });
+      const invoiceLines = recordsOf('invoice').map(invoice => ({
+        Date: invoice.invoice_date || invoice.created_at,
+        Type: invoice.invoice_type || '',
+        Patient: invoice.patient_name || '',
+        'Patient No': invoice.patient_number || invoice.mrd_number || '',
+        'Treatment Charges': parseFloat(invoice.treatment_charges) || 0,
+        'Room Rent (per day)': parseFloat(invoice.room_rent) || 0,
+        Days: parseFloat(invoice.days) || 0,
+        'Registration Fee': parseFloat(invoice.registration_fee) || 0,
+        'Lab Charges': parseFloat(invoice.lab_test_charges) || 0,
+        'Doctor Fees': parseFloat(invoice.doctor_fees) || 0,
+        'Nursing Fees': parseFloat(invoice.nursing_fees) || 0,
+        GST: parseFloat(invoice.gst_amount) || 0,
+        Discount: parseFloat(invoice.discount) || 0,
+        'Total Amount': parseFloat(invoice.total_amount) || 0,
+        'Payment Mode': invoice.payment_mode || '',
+      }));
 
-      // Mess Expenses
-      let messExpense = 0;
-      const messExpenseLines = [];
-      const expenseEntries = [];
-      const dayKey = (v) => (typeof v === 'string' ? v.split('T')[0] : '');
-      messExpenses.docs.forEach(doc => {
-        const expense = doc.data();
-        if (!inRange(expense.date)) return;
-        const amount = parseFloat(expense.total_amount) || 0;
-        messExpense += amount;
-        expenseEntries.push({
-          date: dayKey(expense.date),
-          category: 'Mess',
-          description: (expense.items || []).map(it => `${it.name} (${it.quantity} ${it.unit})`).join(', '),
-          paymentMode: '',
-          amount,
-          addedBy: expense.created_by_name || expense.created_by || '',
-          source: 'Mess Expense tracker',
-        });
-        messExpenseLines.push({
-          Date: expense.date,
-          Items: (expense.items || []).map(it => `${it.name} (${it.quantity} ${it.unit})`).join(', '),
-          'Total Amount': amount,
-        });
-      });
+      const medicineSaleLines = recordsOf('sale').map(sale => ({
+        Date: sale.sale_date || sale.created_at,
+        'Bill No': sale.bill_number || '',
+        Customer: sale.customer_name || '',
+        Items: (sale.items || []).map(it => `${it.name} x${it.quantity}`).join(', '),
+        Subtotal: parseFloat(sale.subtotal) || 0,
+        GST: parseFloat(sale.gst_amount) || 0,
+        Discount: parseFloat(sale.discount) || 0,
+        'Total Amount': parseFloat(sale.total_amount) || 0,
+        'Payment Mode': sale.payment_mode || '',
+      }));
 
-      // Other Expenses
-      let salaryExpense = 0;
-      let electricityExpense = 0;
-      let rentExpense = 0;
-      let maintenanceExpense = 0;
-      let marketingExpense = 0;
-      let utilitiesExpense = 0;
-      let suppliesExpense = 0;
-      let equipmentExpense = 0;
-      let groceryExpense = 0;
-      let miscExpense = 0;
-      let otherExpense = 0;
-      const expenseLines = [];
+      const inventoryLines = lines.filter(l => l.source === 'purchase').map(({ date, record }) => ({
+        Item: record.item,
+        Batch: record.batch,
+        'Purchase Date': date,
+        Qty: record.qty,
+        'Purchase Price': record.price,
+        'Purchase Value': record.value,
+      }));
 
-      expenses.docs.forEach(doc => {
-        const expense = doc.data();
-        if (!inRange(expense.date)) return;
-        const amount = parseFloat(expense.amount) || 0;
-        expenseLines.push({
-          Date: expense.date,
-          Category: expense.category || '',
-          Amount: amount,
-          Description: expense.description || '',
-          'Payment Mode': expense.payment_mode || '',
-        });
+      const itemsText = (e) => (e.items || []).map(it => `${it.name} (${it.quantity} ${it.unit})`).join(', ');
+      const messExpenseLines = recordsOf('mess').map(e => ({
+        Date: e.date,
+        Items: itemsText(e),
+        'Total Amount': parseFloat(e.total_amount) || 0,
+      }));
 
-        // Medicine purchases are counted under COGS, not Operating Expenses.
-        if (expense.category?.toLowerCase() !== 'medicine_purchase') {
-          expenseEntries.push({
-            date: dayKey(expense.date),
-            category: categoryLabel(expense.category),
-            description: expense.description || '',
-            paymentMode: paymentModeLabel(expense.payment_mode),
-            amount,
-            addedBy: expense.created_by_name || expense.created_by || '',
-            source: 'Expenses',
-          });
-        }
+      const expenseEntries = lines.filter(l => l.group === 'expense').map(({ date, source, amount, record }) => ({
+        date,
+        category: source === 'mess' ? 'Mess' : categoryLabel(record.category),
+        description: source === 'mess' ? itemsText(record) : record.description || '',
+        paymentMode: source === 'mess' ? '' : paymentModeLabel(record.payment_mode),
+        amount,
+        addedBy: record.created_by_name || record.created_by || '',
+        source: source === 'mess' ? 'Mess Expense tracker' : 'Expenses',
+      }));
 
-        switch (expense.category?.toLowerCase()) {
-          case 'salary':
-          case 'salaries':
-            salaryExpense += amount;
-            break;
-          case 'electricity':
-            electricityExpense += amount;
-            break;
-          case 'utilities':
-            utilitiesExpense += amount;
-            break;
-          case 'rent':
-            rentExpense += amount;
-            break;
-          case 'maintenance':
-          case 'repairs':
-            maintenanceExpense += amount;
-            break;
-          case 'marketing':
-          case 'advertising':
-            marketingExpense += amount;
-            break;
-          case 'supplies':
-            suppliesExpense += amount;
-            break;
-          case 'equipment':
-            equipmentExpense += amount;
-            break;
-          case 'grocery':
-          case 'groceries':
-            groceryExpense += amount;
-            break;
-          case 'misc':
-          case 'miscellaneous':
-            miscExpense += amount;
-            break;
-          case 'other':
-            otherExpense += amount;
-            break;
-          case 'mess':
-            // Same expense type as the dedicated Mess Expense tracker (mess_expenses
-            // collection) — folded into the same bucket rather than Miscellaneous.
-            messExpense += amount;
-            break;
-          case 'medicine_purchase':
-            // Already reflected in COGS via the dated purchase batches above —
-            // counting it again here would double-count the same purchase.
-            break;
-          default:
-            miscExpense += amount;
-        }
-      });
+      // Every expense record of the period, medicine purchases included.
+      const expenseLines = linesBetween(
+        live(expenses).map(e => ({ ...e, date: dayKey(e.date || e.created_at) }))
+          .filter(e => e.date && (!plStartDate || e.date >= plStartDate)),
+        from, to,
+      ).map(e => ({
+        Date: e.date,
+        Category: e.category || '',
+        Amount: parseFloat(e.amount) || 0,
+        Description: e.description || '',
+        'Payment Mode': e.payment_mode || '',
+      }));
+
+      const NAMED = ['mess', 'salary', 'electricity', 'utilities', 'rent', 'maintenance', 'marketing', 'supplies', 'equipment', 'grocery', 'misc', 'other'];
+      const by = totals.byCategory;
+      const messExpense = by.mess || 0;
+      const salaryExpense = by.salary || 0;
+      const electricityExpense = by.electricity || 0;
+      const utilitiesExpense = by.utilities || 0;
+      const rentExpense = by.rent || 0;
+      const maintenanceExpense = by.maintenance || 0;
+      const marketingExpense = by.marketing || 0;
+      const suppliesExpense = by.supplies || 0;
+      const equipmentExpense = by.equipment || 0;
+      const groceryExpense = by.grocery || 0;
+      const otherExpense = by.other || 0;
+      // Anything without a line of its own is shown under Miscellaneous.
+      const miscExpense = (by.misc || 0)
+        + Object.entries(by).filter(([c]) => !NAMED.includes(c)).reduce((s, [, v]) => s + v, 0);
 
       // Calculate totals
-      const totalRevenue = patientRevenue + medicineRevenue;
-      const grossProfit = totalRevenue - medicinePurchaseCost;
+      const totalRevenue = totals.totalIncome;
+      const grossProfit = totals.grossProfit;
       const grossProfitMargin = totalRevenue > 0 ? (grossProfit / totalRevenue * 100) : 0;
-
-      const totalExpenses = messExpense + salaryExpense + electricityExpense +
-                           rentExpense + maintenanceExpense + marketingExpense +
-                           utilitiesExpense + suppliesExpense + equipmentExpense + groceryExpense +
-                           miscExpense + otherExpense;
-
-      const netProfit = grossProfit - totalExpenses;
+      const totalExpenses = totals.totalExpenses;
+      const netProfit = totals.netProfit;
       const netProfitMargin = totalRevenue > 0 ? (netProfit / totalRevenue * 100) : 0;
 
       // Prepare breakdown data for charts

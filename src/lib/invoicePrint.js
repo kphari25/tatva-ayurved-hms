@@ -2,6 +2,7 @@ import { formatDateOnly } from './formatDate';
 import { fitToPageCss, fitToPageScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
 import { buildChargeLines } from './invoiceCharges';
+import { billPaid } from './payments';
 
 export const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -233,7 +234,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     </div>
     <div class="info-box" style="text-align: right;">
       <h3>Invoice Details:</h3>
-      ${data.invoice_number ? `<p><strong>Invoice No:</strong> ${esc(data.invoice_number)}${data.is_draft ? ' <span style="color:#b91c1c;font-weight:bold;">(DRAFT)</span>' : ''}</p>` : ''}
+      ${data.invoice_number ? `<p><strong>Invoice No:</strong> ${esc(data.invoice_number)}${data.is_draft ? ' <span style="color:#b91c1c;font-weight:bold;">(DRAFT)</span>' : ''}${data.cancelled_at ? ' <span style="color:#b91c1c;font-weight:bold;">(CANCELLED)</span>' : ''}</p>` : ''}
       <p><strong>Date:</strong> ${formatDateOnly(data.invoice_date)}</p>
       <p><strong>Invoice Type:</strong> ${esc(data.invoice_type)}</p>
       ${data.invoice_type === 'IP' && data.admission_date ? `<p><strong>Admission Date:</strong> ${formatDateOnly(data.admission_date)}</p>` : ''}
@@ -385,9 +386,19 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
         </tr>
       ` : ''}
       <tr class="grand-total">
-        <td>BALANCE DUE:</td>
+        <td>${Array.isArray(data.payments) ? 'TOTAL' : 'BALANCE DUE'}:</td>
         <td style="text-align: right;">₹${data.total_amount.toFixed(2)}</td>
       </tr>
+      ${Array.isArray(data.payments) ? `
+      <tr>
+        <td>Received:</td>
+        <td style="text-align: right;">₹${billPaid(data).toFixed(2)}</td>
+      </tr>
+      <tr>
+        <td><strong>Balance Due:</strong></td>
+        <td style="text-align: right;"><strong>₹${Math.max(0, data.total_amount - billPaid(data)).toFixed(2)}</strong></td>
+      </tr>
+      ` : ''}
     </table>
   </div>
   <div style="clear: both;"></div>

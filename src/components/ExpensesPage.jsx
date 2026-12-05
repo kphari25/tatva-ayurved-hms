@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Plus, List, ShieldCheck, Pencil, Lock, X, RefreshCw } from 'lucide-react';
+import { Plus, List, ShieldCheck, Pencil, Lock, X, RefreshCw, Wallet } from 'lucide-react';
 import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import ExpenseForm from './ExpenseForm';
-import { categoryLabel, paymentModeLabel, isSystemExpense, localDateString } from '../lib/expenses';
+import { categoryLabel, paymentModeLabel, isSystemExpense, localDateString, canCancelRecords, getCurrentUser, PAYMENT_MODES } from '../lib/expenses';
+import { live, isCancelled, isCreditExpense, expenseDue, activePayments } from '../lib/payments';
+import ExpensePaymentsDialog from './ExpensePaymentsDialog';
+import { payExpense, cancelExpense } from '../lib/billing';
+import { PayDialog, CancelDialog } from './MoneyDialogs';
+import SupplierDuesTab from './SupplierDuesTab';
 
 const firstOfMonth = () => {
   const n = new Date();
@@ -40,6 +45,10 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
+  const [paying, setPaying] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const canCancel = canCancelRecords(getCurrentUser());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,7 +64,7 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
       if (pendingOpenRef.current) {
         const target = list.find(r => r.id === pendingOpenRef.current);
         pendingOpenRef.current = null;
-        if (target && !isSystemExpense(target)) setEditing(target);
+        if (target && !isSystemExpense(target) && !isCancelled(target)) setEditing(target);
       }
     } catch (e) {
       setError('Failed to load expenses: ' + e.message);
@@ -66,7 +75,7 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
 
   useEffect(() => { load(); }, [load, refreshKey]);
 
-  const total = useMemo(() => rows.reduce((s, r) => s + (Number(r.amount) || 0), 0), [rows]);
+  const total = useMemo(() => live(rows).reduce((s, r) => s + (Number(r.amount) || 0), 0), [rows]);
 
   return (
     <div className="bg-white rounded-xl shadow-md p-6">
@@ -83,7 +92,7 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </button>
         <div className="ml-auto text-sm text-gray-600">
-          {rows.length} expense{rows.length === 1 ? '' : 's'} · Total <strong className="text-gray-900">{fmtMoney(total)}</strong>
+          {live(rows).length} expense{live(rows).length === 1 ? '' : 's'} · Total <strong className="text-gray-900">{fmtMoney(total)}</strong>
         </div>
       </div>
 
@@ -106,28 +115,49 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
           <tbody>
             {rows.map(r => {
               const locked = isSystemExpense(r);
+              const cancelled = isCancelled(r);
+              const due = isCreditExpense(r) ? expenseDue(r) : 0;
               return (
-                <tr key={r.id} className="border-b last:border-0 align-top">
+                <tr key={r.id} className={`border-b last:border-0 align-top ${cancelled ? 'text-gray-400' : ''}`}>
                   <td className="py-2 pr-3 whitespace-nowrap">{fmtDate(r.date)}</td>
                   <td className="py-2 pr-3">{categoryLabel(r.category)}</td>
-                  <td className="py-2 pr-3 max-w-xs whitespace-pre-line break-words">{r.description || '—'}</td>
+                  <td className="py-2 pr-3 max-w-xs whitespace-pre-line break-words">
+                    {r.description || '—'}
+                    {cancelled && <div className="text-xs">Cancelled: {r.cancel_reason} ({r.cancelled_by})</div>}
+                  </td>
                   <td className="py-2 pr-3">{[r.vendor, r.invoice].filter(Boolean).join(' · ') || '—'}</td>
-                  <td className="py-2 pr-3">{paymentModeLabel(r.payment_mode)}</td>
-                  <td className="py-2 pr-3 text-right font-semibold whitespace-nowrap">{fmtMoney(r.amount)}</td>
+                  <td className="py-2 pr-3">
+                    {paymentModeLabel(r.payment_mode)}
+                    {isCreditExpense(r) && !cancelled && (
+                      <div className={`text-xs ${due > 0 ? 'text-red-700' : 'text-green-700'}`}>{due > 0 ? `Due ${fmtMoney(due)}` : 'Paid'}</div>
+                    )}
+                  </td>
+                  <td className={`py-2 pr-3 text-right font-semibold whitespace-nowrap ${cancelled ? 'line-through' : ''}`}>{fmtMoney(r.amount)}</td>
                   <td className="py-2 pr-3">
                     <div>{r.created_by_name || r.created_by || '—'}</div>
                     {r.updated_at && <span className="text-xs text-amber-700">edited</span>}
                   </td>
                   <td className="py-2 whitespace-nowrap">
-                    {locked ? (
-                      <span title="Created automatically from a purchase receipt (GRN) — read-only" className="inline-flex items-center gap-1 text-xs text-gray-500">
-                        <Lock className="w-3.5 h-3.5" /> Auto
-                      </span>
-                    ) : (
-                      <button onClick={() => setEditing(r)} className="inline-flex items-center gap-1 px-3 py-1 border border-gray-300 rounded-lg hover:bg-gray-50">
-                        <Pencil className="w-3.5 h-3.5" /> Edit
-                      </button>
-                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      {due > 0 && (
+                        <button onClick={() => setPaying(r)} className="px-3 py-1 bg-teal-600 text-white rounded-lg hover:bg-teal-700">Pay</button>
+                      )}
+                      {!cancelled && r.payments?.length > 0 && (
+                        <button onClick={() => setHistory(r)} className="px-3 py-1 border border-gray-300 rounded-lg hover:bg-gray-50">Payments</button>
+                      )}
+                      {cancelled ? null : locked ? (
+                        <span title="Created automatically from a purchase receipt or a salary payment — read-only" className="inline-flex items-center gap-1 text-xs text-gray-500">
+                          <Lock className="w-3.5 h-3.5" /> Auto
+                        </span>
+                      ) : (
+                        <button onClick={() => setEditing(r)} className="inline-flex items-center gap-1 px-3 py-1 border border-gray-300 rounded-lg hover:bg-gray-50">
+                          <Pencil className="w-3.5 h-3.5" /> Edit
+                        </button>
+                      )}
+                      {canCancel && !cancelled && !r.grn && activePayments(r.payments).length === 0 && (
+                        <button onClick={() => setCancelling(r)} className="px-3 py-1 border border-red-300 text-red-700 rounded-lg hover:bg-red-50">Cancel</button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -138,6 +168,32 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
           </tbody>
         </table>
       </div>
+
+      {paying && (
+        <PayDialog
+          title="Record payment"
+          summary={`${paying.vendor || categoryLabel(paying.category)} · bill ${fmtMoney(paying.amount)}`}
+          due={expenseDue(paying)}
+          modes={PAYMENT_MODES}
+          submitLabel="Record payment"
+          onSave={(payment) => payExpense(paying.id, payment)}
+          onClose={(saved) => { setPaying(null); if (saved) { load(); onChanged?.(); } }}
+        />
+      )}
+      {history && (
+        <ExpensePaymentsDialog
+          expense={history}
+          onClose={(changed) => { setHistory(null); if (changed) { load(); onChanged?.(); } }}
+        />
+      )}
+      {cancelling && (
+        <CancelDialog
+          title="Cancel expense"
+          summary={`${categoryLabel(cancelling.category)} · ${fmtMoney(cancelling.amount)}${cancelling.payroll_id ? '. The payslip goes back to Pending.' : ''}`}
+          onSave={(details) => cancelExpense(cancelling.id, details)}
+          onClose={(saved) => { setCancelling(null); if (saved) { load(); onChanged?.(); } }}
+        />
+      )}
 
       {editing && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -200,6 +256,9 @@ const LogTab = ({ refreshKey }) => {
             <option value="all">All</option>
             <option value="created">Added</option>
             <option value="edited">Edited</option>
+            <option value="paid">Paid</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="reversed">Payment reversed</option>
           </select>
         </div>
         <div>
@@ -235,7 +294,7 @@ const LogTab = ({ refreshKey }) => {
                 </td>
                 <td className="py-2 pr-3">
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${e.action === 'created' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
-                    {e.action === 'created' ? 'Added' : 'Edited'}
+                    {{ created: 'Added', edited: 'Edited', paid: 'Paid', cancelled: 'Cancelled', reversed: 'Payment reversed' }[e.action] || e.action}
                   </span>
                 </td>
                 <td className="py-2 pr-3 whitespace-nowrap">
@@ -243,7 +302,9 @@ const LogTab = ({ refreshKey }) => {
                   <div className="text-xs text-gray-500">{fmtMoney(e.snapshot?.amount)}</div>
                 </td>
                 <td className="py-2">
-                  {e.action === 'edited' ? (
+                  {e.action === 'cancelled' || e.action === 'reversed' ? (
+                    <span className="text-gray-600">{e.reason}</span>
+                  ) : e.action === 'edited' || e.action === 'paid' ? (
                     <ul className="space-y-0.5">
                       {(e.changes || []).map(c => (
                         <li key={c.field}>
@@ -292,7 +353,8 @@ const ExpensesPage = ({ isAdmin }) => {
 
   const tabs = [
     { id: 'all', label: 'All Expenses', icon: List },
-    { id: 'log', label: 'Expense Log', icon: ShieldCheck },
+    { id: 'due', label: 'To Pay', icon: Wallet },
+    ...(isAdmin ? [{ id: 'log', label: 'Expense Log', icon: ShieldCheck }] : []),
   ];
 
   return (
@@ -318,24 +380,23 @@ const ExpensesPage = ({ isAdmin }) => {
         </div>
       )}
 
-      {isAdmin && (
-        <div className="flex gap-2 mb-6 border-b border-gray-200">
-          {tabs.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 -mb-px flex items-center gap-2 font-medium border-b-2 transition-colors ${
-                tab === t.id ? 'border-orange-600 text-orange-700' : 'border-transparent text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <t.icon className="w-4 h-4" />
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="flex gap-2 mb-6 border-b border-gray-200">
+        {tabs.map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`px-4 py-2 -mb-px flex items-center gap-2 font-medium border-b-2 transition-colors ${
+              tab === t.id ? 'border-orange-600 text-orange-700' : 'border-transparent text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <t.icon className="w-4 h-4" />
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-      {(!isAdmin || tab === 'all') && <AllExpensesTab refreshKey={refreshKey} onChanged={bump} focusDate={lastSavedDate} openFocus={openFocus} />}
+      {tab === 'all' && <AllExpensesTab refreshKey={refreshKey} onChanged={bump} focusDate={lastSavedDate} openFocus={openFocus} />}
+      {tab === 'due' && <SupplierDuesTab refreshKey={refreshKey} onChanged={bump} />}
       {isAdmin && tab === 'log' && <LogTab refreshKey={refreshKey} />}
 
       {showAdd && (

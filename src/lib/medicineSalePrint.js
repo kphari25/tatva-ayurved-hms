@@ -1,6 +1,7 @@
 import { formatDateOnly } from './formatDate';
 import { fitToPageCss, fitToPageScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
+import { billDue, billPaid } from './payments';
 
 export const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -212,6 +213,10 @@ export const buildMedicineSalePrintHTML = (saleData, pageSize = 'A4', orientatio
       ${saleData.discount > 0 ? `<tr><td style="color:red">Discount${saleData.discount_percentage ? ` (${saleData.discount_percentage}%)` : ''}</td><td style="text-align:right;color:red">-₹${saleData.discount.toFixed(2)}</td></tr>` : ''}
       ${saleData.round_off ? `<tr><td>Round Off</td><td style="text-align:right">${saleData.round_off > 0 ? '+' : '-'}₹${Math.abs(saleData.round_off).toFixed(2)}</td></tr>` : ''}
       <tr class="grand"><td>TOTAL</td><td style="text-align:right">₹${saleData.total_amount.toFixed(2)}</td></tr>
+      ${billDue(saleData) > 0 ? `
+      <tr><td>Received</td><td style="text-align:right">₹${billPaid(saleData).toFixed(2)}</td></tr>
+      <tr><td><b>Balance Due</b></td><td style="text-align:right"><b>₹${billDue(saleData).toFixed(2)}</b></td></tr>` : ''}
+      ${saleData.cancelled_at ? '<tr><td colspan="2" style="color:#b91c1c;font-weight:bold;text-align:right">CANCELLED</td></tr>' : ''}
     </table>
   </div>
   <div style="clear:both"></div>

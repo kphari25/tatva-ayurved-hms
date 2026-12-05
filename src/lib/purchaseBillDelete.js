@@ -1,13 +1,15 @@
 import { collection, doc, getDocs, query, runTransaction, where } from 'firebase/firestore';
 import { db } from './firebase';
 import { planRemoval } from './purchaseBillPlan';
+import { live } from './payments';
 
 // Sales lower only an item's total stock, not a particular batch, so any sale or
 // ml usage of a medicine since the invoice was saved counts as "already used".
 const usedSince = async (bill, changes) => {
   const since = (name) => getDocs(query(collection(db, name), where('created_at', '>=', bill.created_at)));
   const [sales, usage] = await Promise.all([since('medicine_sales'), since('inventory_usage')]);
-  const sold = new Set(sales.docs.flatMap(d => (d.data().items || []).map(i => i.inventory_id)));
+  // A cancelled bill has already put its stock back.
+  const sold = new Set(live(sales.docs.map(d => d.data())).flatMap(s => (s.items || []).map(i => i.inventory_id)));
   const consumed = new Set(usage.docs.map(d => d.data().inventory_id));
   return changes.filter(c => sold.has(c.id) || consumed.has(c.id))
     .map(c => `${c.name}: sold or used since this invoice was saved.`);

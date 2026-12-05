@@ -4,6 +4,7 @@
 // Cash_Bank_Book spreadsheet, without its fixed 500-row limit.
 
 import { categoryLabel } from './expenses';
+import { live, isCreditExpense, expenseDue, activePayments } from './payments';
 
 const dayOf = (v) => (typeof v === 'string' ? v.split('T')[0] : '');
 const num = (v) => {
@@ -33,7 +34,7 @@ export const buildLedger = ({ openingCash = 0, openingBank = 0, openingDate = ''
   const unpaid = { count: 0, total: 0 };
   const included = (date) => date && (!openingDate || date >= openingDate);
 
-  receipts.forEach(r => {
+  live(receipts).forEach(r => {
     const date = dayOf(r.date);
     if (!included(date)) return;
     entries.push({
@@ -44,7 +45,7 @@ export const buildLedger = ({ openingCash = 0, openingBank = 0, openingDate = ''
     });
   });
 
-  const addPayment = (kind, id, date, created, description, party, mode, amount) => {
+  const addPayment = (kind, id, date, created, description, party, mode, amount, key = `${kind}-${id}`) => {
     if (!included(date) || !(amount > 0)) return;
     const col = paymentColumn(mode);
     if (col === 'unpaid') {
@@ -53,7 +54,7 @@ export const buildLedger = ({ openingCash = 0, openingBank = 0, openingDate = ''
       return;
     }
     entries.push({
-      key: `${kind}-${id}`, kind, id, date, created: created || '',
+      key, kind, id, date, created: created || '',
       description, party,
       cashIn: 0, bankIn: 0,
       cashOut: col === 'cash' ? amount : 0,
@@ -61,14 +62,25 @@ export const buildLedger = ({ openingCash = 0, openingBank = 0, openingDate = ''
     });
   };
 
-  expenses.forEach(e => {
+  live(expenses).forEach(e => {
     const desc = firstLine(e.description);
-    addPayment('expense', e.id, dayOf(e.date), e.created_at,
-      desc ? `${categoryLabel(e.category)} — ${desc}` : categoryLabel(e.category),
-      e.vendor || '', e.payment_mode, num(e.amount));
+    const label = desc ? `${categoryLabel(e.category)} — ${desc}` : categoryLabel(e.category);
+    if (!isCreditExpense(e)) {
+      addPayment('expense', e.id, dayOf(e.date), e.created_at, label, e.vendor || '', e.payment_mode, num(e.amount));
+      return;
+    }
+    // Bought on credit: money leaves on each payment's own date.
+    activePayments(e.payments).forEach(p => {
+      addPayment('expense', e.id, dayOf(p.date), p.at, label, e.vendor || '', p.mode, num(p.amount), `expense-${e.id}-${p.id}`);
+    });
+    const due = expenseDue(e);
+    if (included(dayOf(e.date)) && due > 0) {
+      unpaid.count += 1;
+      unpaid.total += due;
+    }
   });
 
-  messExpenses.forEach(e => {
+  live(messExpenses).forEach(e => {
     const items = (e.items || []).map(it => it.name).filter(Boolean).join(', ');
     addPayment('mess', e.id, dayOf(e.date), e.created_at,
       items ? `Mess — ${items}` : 'Mess', e.vendor || '', e.payment_method, num(e.total_amount));

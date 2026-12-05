@@ -3,7 +3,9 @@ import { X, Printer, Save, FileText, MessageSquare, MessageCircle, Plus } from '
 import { invoiceMessage, invoiceTemplate, invoiceCopyTemplate } from '../lib/whatsapp';
 import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
-import { collection, addDoc, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
+import { advanceBalance, formatRupees, planNewBill, ADVANCE_MODE } from '../lib/payments';
+import { saveInvoiceWithAdvances } from '../lib/billing';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
 import { sendInvoiceSMS } from '../lib/sms';
@@ -106,9 +108,10 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     nursing_fees: 0,
     doctor_fees: 0,
     lab_test_charges: 0,
-    // Registration fee shown for records but deducted from balance due
+    // "Already paid" is only for a later invoice that repeats the fee. The
+    // registration invoice is where the fee is collected, so it is charged.
     registration_fee: isRegistrationInvoice ? registrationFee : 0,
-    reg_fee_already_paid: isRegistrationInvoice,
+    reg_fee_already_paid: false,
     consultation_fees: isConsultationInvoice ? consultationFee : 0,
     room_rent: 0,
     room_type: '',
@@ -130,6 +133,19 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   });
 
   const [messTab, setMessTab] = useState('patient'); // 'patient' | 'bystander'
+
+  // Money taken now. Blank means the whole balance, which is the usual case.
+  const [received, setReceived] = useState('');
+  const [advances, setAdvances] = useState([]);
+  const [useAdvance, setUseAdvance] = useState(true);
+  useEffect(() => {
+    const patientId = patient?.firebaseId || patient?.id;
+    if (!patientId) return;
+    getDocs(query(collection(db, 'patient_advances'), where('patient_id', '==', patientId)))
+      .then(snap => setAdvances(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => advanceBalance(a) > 0)))
+      .catch(e => console.error('Error loading advances:', e));
+  }, [patient]);
+  const advanceAvailable = advances.reduce((sum, a) => sum + advanceBalance(a), 0);
 
   const calcMessTotal = (meals) =>
     Object.values(meals).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
@@ -250,12 +266,36 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   // No GST on patient invoices.
   const calculateTotal = () => calculateSubtotal() - (parseFloat(formData.discount) || 0);
 
+  const planPayment = () => planNewBill({
+    total: calculateTotal(),
+    received,
+    mode: formData.payment_mode,
+    date: formData.invoice_date,
+    useAdvance,
+    advances,
+    user: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
+    at: new Date().toISOString(),
+  });
+
+  // What the invoice shows as "Payment Mode".
+  const paymentModeFor = (plan) => {
+    const payments = plan.payments || [];
+    if (payments.some(p => p.mode !== ADVANCE_MODE)) return formData.payment_mode;
+    if (payments.length) return ADVANCE_MODE;
+    return calculateTotal() > 0 ? 'Credit' : formData.payment_mode;
+  };
+
   // "A" + zero-padded number, shared with medicine sale bills and reserved
   // atomically on save so no two invoices/bills get the same number — see
   // lib/documentNumbers.js.
 
   const handleSaveInvoice = async () => {
     if (savingRef.current) return;
+    // Saving leaves this form open (for SMS / WhatsApp), so a second click
+    // must not create the same invoice again.
+    if (savedInvoiceData) { handlePrint(savedInvoiceData); return; }
+    const plan = planPayment();
+    if (plan.error) { alert(plan.error); return; }
     savingRef.current = true;
     try {
       setSaving(true);
@@ -302,15 +342,15 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         gst_amount: 0,
         discount: parseFloat(formData.discount) || 0,
         total_amount: calculateTotal(),
-        payment_mode: formData.payment_mode,
+        payment_mode: paymentModeFor(plan),
+        payments: plan.payments,
         notes: formData.notes,
-        status: 'paid',
+        status: plan.status,
         created_at: new Date().toISOString(),
         created_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email
       };
 
-      const invoicesRef = collection(db, 'invoices');
-      const docRef = await addDoc(invoicesRef, invoiceData);
+      const docRef = await saveInvoiceWithAdvances(invoiceData, plan.applications);
 
       console.log('✅ Invoice created:', docRef.id);
 
@@ -431,7 +471,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
       gst_amount: 0,
       discount: parseFloat(formData.discount) || 0,
       total_amount: calculateTotal(),
-      payment_mode: formData.payment_mode,
+      payment_mode: paymentModeFor(planPayment()),
+      payments: planPayment().payments,
       notes: formData.notes
     };
 
@@ -923,6 +964,32 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
             </div>
           </div>
 
+          {/* Payment */}
+          {advanceAvailable > 0 && (
+            <label className="flex items-center gap-2 mb-4 text-sm text-gray-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <input type="checkbox" checked={useAdvance} onChange={(e) => setUseAdvance(e.target.checked)} className="w-4 h-4 accent-teal-600" />
+              Use this patient's advance of {formatRupees(advanceAvailable)}
+            </label>
+          )}
+          <div className="grid grid-cols-2 gap-4 mb-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Amount received now (₹)</label>
+              <input
+                type="number"
+                min="0"
+                value={received}
+                onChange={(e) => setReceived(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                placeholder="Full amount"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                {planPayment().error
+                  ? <span className="text-red-600 font-semibold">{planPayment().error}</span>
+                  : 'Leave blank if paid in full. Enter less (or 0) to keep the rest as due.'}
+              </p>
+            </div>
+          </div>
+
           {/* Payment Mode */}
           <div className="mb-6">
             <label className="block text-sm font-medium text-gray-700 mb-2">Payment Mode</label>
@@ -995,9 +1062,21 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 </div>
               )}
               <div className="flex justify-between text-2xl font-bold pt-2 border-t border-teal-500">
-                <span>BALANCE DUE:</span>
+                <span>TOTAL:</span>
                 <span>₹{calculateTotal().toFixed(2)}</span>
               </div>
+              {!planPayment().error && (
+                <>
+                  <div className="flex justify-between text-sm">
+                    <span>Received{planPayment().applications.length ? ' (including advance)' : ''}:</span>
+                    <span>{formatRupees(planPayment().payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-bold">
+                    <span>Balance due after this:</span>
+                    <span>{formatRupees(calculateTotal() - planPayment().payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

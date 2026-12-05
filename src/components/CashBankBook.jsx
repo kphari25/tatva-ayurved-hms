@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Download, Pencil, Trash2, X, BookOpen, Settings } from 'lucide-react';
 import {
-  collection, doc, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc,
+  collection, doc, onSnapshot, addDoc, updateDoc, setDoc,
 } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
 import { db } from '../lib/firebase';
 import { buildLedger, summarize } from '../lib/cashBook';
 import { getCurrentUser, isAdminUser, localDateString } from '../lib/expenses';
+import { cancelRecord } from '../lib/billing';
+import { CancelDialog } from './MoneyDialogs';
 
 const SETTINGS_REF = () => doc(db, 'settings', 'cash_bank_book');
 
@@ -212,14 +214,7 @@ const CashBankBook = () => {
   const visible = useMemo(() => rows.filter(r => (!from || r.date >= from) && (!to || r.date <= to)), [rows, from, to]);
   const sum = useMemo(() => summarize(rows, openingCash, openingBank, from, to), [rows, openingCash, openingBank, from, to]);
 
-  const deleteReceipt = async (r) => {
-    if (!window.confirm(`Delete this receipt?\n\n${fmtDate(r.date)} · ${r.description || '(no description)'} · ${r.party || ''}`)) return;
-    try {
-      await deleteDoc(doc(db, 'cash_book_receipts', r.id));
-    } catch (e) {
-      alert('Failed to delete receipt: ' + e.message);
-    }
-  };
+  const [cancelling, setCancelling] = useState(null);
 
   // Payments live in Expenses / Mess Expense, so editing one jumps there.
   const openPaymentSource = (r) => {
@@ -388,7 +383,7 @@ const CashBankBook = () => {
                         {r.kind === 'receipt' && (
                           <span className="inline-flex gap-1">
                             <button onClick={() => setReceiptModal(r.raw)} title="Edit" className="p-1.5 rounded hover:bg-gray-100"><Pencil className="w-4 h-4" /></button>
-                            <button onClick={() => deleteReceipt(r.raw)} title="Delete" className="p-1.5 rounded hover:bg-red-50 text-red-600"><Trash2 className="w-4 h-4" /></button>
+                            <button onClick={() => setCancelling(r.raw)} title="Cancel receipt" className="p-1.5 rounded hover:bg-red-50 text-red-600"><Trash2 className="w-4 h-4" /></button>
                           </span>
                         )}
                         {r.kind !== 'receipt' && isAdmin && (
@@ -413,6 +408,14 @@ const CashBankBook = () => {
         </>
       )}
 
+      {cancelling && (
+        <CancelDialog
+          title="Cancel receipt"
+          summary={`${fmtDate(cancelling.date)} · ${cancelling.description || '(no description)'} · ${cancelling.party || ''}`}
+          onSave={(details) => cancelRecord('cash_book_receipts', cancelling.id, details)}
+          onClose={() => setCancelling(null)}
+        />
+      )}
       {showOpening && <OpeningModal settings={settings} onClose={() => setShowOpening(false)} />}
       {receiptModal && <ReceiptModal receipt={receiptModal.id ? receiptModal : null} onClose={() => setReceiptModal(null)} />}
     </div>

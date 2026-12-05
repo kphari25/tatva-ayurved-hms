@@ -15,6 +15,7 @@ import { hasPack, liquidStockLabel, totalMl } from '../lib/liquidUsage';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
 import { formatDateOnly } from '../lib/formatDate';
+import { live } from '../lib/payments';
 
 // Matches an Excel "GST Category" cell against a known category by key
 // ("standard"), full label ("Standard (Ayurvedic Medicine)"), or the short
@@ -512,7 +513,7 @@ const InventoryManagement = () => {
     try {
       setSalesHistoryLoading(true);
       const snap = await getDocs(collection(db, 'medicine_sales'));
-      setSalesHistory(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setSalesHistory(live(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
     } catch (error) {
       console.error('Error loading sales history:', error);
       setSalesHistory([]); // don't retry forever on failure

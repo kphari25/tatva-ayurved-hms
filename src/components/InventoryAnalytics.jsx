@@ -7,6 +7,7 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
 import InventoryCategoryModal from './InventoryCategoryModal';
+import { live } from '../lib/payments';
 
 const monthLabel = (year, month) => new Date(year, month, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 
@@ -104,8 +105,8 @@ const InventoryAnalytics = () => {
         ...doc.data(),
         id: doc.id
       }));
-      const sales = salesSnap.docs.map(d => d.data());
-      const expenses = expensesSnap.docs.map(d => d.data());
+      const sales = live(salesSnap.docs.map(d => d.data()));
+      const expenses = live(expensesSnap.docs.map(d => d.data()));
 
       setInventory(items);
       calculateAnalytics(items);
