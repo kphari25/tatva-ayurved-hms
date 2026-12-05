@@ -26,6 +26,9 @@ export const PAYMENT_MODES = [
   { value: 'cheque', label: 'Cheque' },
 ];
 
+// A new expense may also be bought now and paid later.
+export const EXPENSE_MODES = [...PAYMENT_MODES, { value: 'credit', label: 'Credit (pay later)' }];
+
 // Today's date in the user's own time zone as YYYY-MM-DD. toISOString() is UTC,
 // which for India is still "yesterday" between midnight and 5:30 AM.
 export const localDateString = (d = new Date()) =>
@@ -36,7 +39,7 @@ export const categoryLabel = (value) =>
   || (value ? String(value).charAt(0).toUpperCase() + String(value).slice(1) : '—');
 
 export const paymentModeLabel = (value) =>
-  PAYMENT_MODES.find(p => p.value === value)?.label || (value ? String(value) : '—');
+  EXPENSE_MODES.find(p => p.value === value)?.label || (value ? String(value) : '—');
 
 export const getCurrentUser = () => {
   try {
@@ -49,10 +52,13 @@ export const getCurrentUser = () => {
 export const isAdminUser = (user) =>
   ['system_admin', 'admin', 'Admin'].includes(user?.role);
 
-// Expenses created automatically by Goods Receipt / PDF invoice import carry a
-// GRN number and mirror a purchase record — editing them here would let the
-// two drift apart, so the Expenses page treats them as read-only.
-export const isSystemExpense = (expense) => Boolean(expense?.grn);
+// Cancelling bills and other money records, and refunding advances.
+export const canCancelRecords = (user) => isAdminUser(user) || user?.role === 'accountant';
+
+// Expenses created automatically (Goods Receipt / PDF invoice import carry a
+// GRN number; salary payments carry a payslip id) mirror another record —
+// editing them here would let the two drift apart, so they are read-only.
+export const isSystemExpense = (expense) => Boolean(expense?.grn || expense?.payroll_id);
 
 // Fields compared when logging an edit, with the label shown in the log.
 const TRACKED_FIELDS = [

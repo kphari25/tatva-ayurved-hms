@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Users, Activity, Calendar, IndianRupee, Package, TrendingUp, AlertCircle } from 'lucide-react';
 import { collection, query, getDocs, where, orderBy, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { isCancelled } from '../lib/payments';
 
 const AdminUserPortal = () => {
   const [stats, setStats] = useState({
@@ -63,7 +64,7 @@ const AdminUserPortal = () => {
         const invoicesSnapshot = await getDocs(invoicesRef);
         invoicesSnapshot.forEach(doc => {
           const data = doc.data();
-          totalRevenue += data.total_amount || 0;
+          if (!isCancelled(data)) totalRevenue += data.total_amount || 0;
         });
       } catch (err) {
         console.log('No invoices yet');

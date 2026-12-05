@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Plus, Trash2, Download, Calendar, IndianRupee, TrendingUp } from 'lucide-react';
-import { collection, getDocs, addDoc, deleteDoc, doc, query, orderBy, where } from 'firebase/firestore';
+import { collection, getDocs, addDoc, query, orderBy } from 'firebase/firestore';
+import { live, isCancelled } from '../lib/payments';
+import { cancelRecord } from '../lib/billing';
+import { CancelDialog } from './MoneyDialogs';
 import { db } from '../lib/firebase';
 import * as XLSX from 'xlsx';
 
@@ -8,6 +11,7 @@ const MessExpenseTracker = () => {
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [cancelling, setCancelling] = useState(null);
   const [dateFilter, setDateFilter] = useState('all'); // all, today, week, month
   const [stats, setStats] = useState({
     todayTotal: 0,
@@ -67,7 +71,7 @@ const MessExpenseTracker = () => {
       totalExpenses: 0
     };
 
-    expenses.forEach(expense => {
+    live(expenses).forEach(expense => {
       const expenseDate = new Date(expense.date);
       const total = expense.total_amount || 0;
 
@@ -158,23 +162,8 @@ const MessExpenseTracker = () => {
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this expense?')) {
-      return;
-    }
-
-    try {
-      await deleteDoc(doc(db, 'mess_expenses', id));
-      alert('Expense deleted successfully!');
-      loadExpenses();
-    } catch (error) {
-      console.error('Error deleting expense:', error);
-      alert('Failed to delete expense: ' + error.message);
-    }
-  };
-
   const handleExport = () => {
-    const exportData = expenses.map(expense => ({
+    const exportData = live(expenses).map(expense => ({
       Date: expense.date,
       Vendor: expense.vendor,
       'Total Amount': expense.total_amount,
@@ -474,7 +463,7 @@ const MessExpenseTracker = () => {
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {getFilteredExpenses().map((expense) => (
-                  <tr key={expense.id} className="hover:bg-gray-50">
+                  <tr key={expense.id} className={`hover:bg-gray-50 ${isCancelled(expense) ? 'opacity-50' : ''}`}>
                     <td className="px-6 py-4 text-sm text-gray-900">
                       {new Date(expense.date).toLocaleDateString()}
                     </td>
@@ -491,18 +480,23 @@ const MessExpenseTracker = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700">{expense.vendor || 'N/A'}</td>
-                    <td className="px-6 py-4 text-sm text-right font-semibold text-gray-900">
+                    <td className={`px-6 py-4 text-sm text-right font-semibold text-gray-900 ${isCancelled(expense) ? 'line-through' : ''}`}>
                       ₹{expense.total_amount?.toFixed(2)}
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700">{expense.paid_by || 'N/A'}</td>
                     <td className="px-6 py-4 text-sm text-gray-700">{expense.payment_method}</td>
                     <td className="px-6 py-4 text-center">
-                      <button
-                        onClick={() => handleDelete(expense.id)}
-                        className="text-red-600 hover:text-red-700 p-2"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {isCancelled(expense) ? (
+                        <span className="text-xs text-gray-600">Cancelled: {expense.cancel_reason}</span>
+                      ) : (
+                        <button
+                          onClick={() => setCancelling(expense)}
+                          title="Cancel expense"
+                          className="text-red-600 hover:text-red-700 p-2"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -511,6 +505,15 @@ const MessExpenseTracker = () => {
           </div>
         )}
       </div>
+
+      {cancelling && (
+        <CancelDialog
+          title="Cancel mess expense"
+          summary={`${cancelling.date} · ₹${cancelling.total_amount} · ${cancelling.vendor || ''}`}
+          onSave={(details) => cancelRecord('mess_expenses', cancelling.id, details)}
+          onClose={(saved) => { setCancelling(null); if (saved) loadExpenses(); }}
+        />
+      )}
     </div>
   );
 };

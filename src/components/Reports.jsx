@@ -8,6 +8,7 @@ import { loadDoctorsList } from '../lib/doctors';
 import { buildContext, classifyPatients, summarize, ROW_FILTERS, byDoctor } from '../lib/patientReport';
 import ReportPatientList from './ReportPatientList';
 import TherapistReport from './TherapistReport';
+import { live } from '../lib/payments';
 
 const fmt = (n) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -90,8 +91,8 @@ const Reports = () => {
         therapists: therapistSnap.docs.map(d => ({ id: d.id, name: d.data().name || d.data().email || 'Therapist' })),
         patients: patientsSnap.docs.map(d => ({ id: d.id, ...d.data() })),
         leads: leadsSnap.docs.map(d => d.data()),
-        medicineSales: salesSnap.docs.map(d => d.data()),
-        expenses: expensesSnap.docs.map(d => d.data()),
+        medicineSales: live(salesSnap.docs.map(d => d.data())),
+        expenses: live(expensesSnap.docs.map(d => d.data())),
         purchaseEntries: purchaseEntriesSnap.docs.map(d => d.data()),
         // Spread first, id last: some inventory docs carry their own legacy
         // numeric `id` field, which would otherwise clobber the real doc id.

@@ -15,6 +15,7 @@ import PatientRegistrationNew from './PatientRegistrationNew';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
 import DurationSelect from './DurationSelect';
 import { durationOf } from '../lib/appointmentDuration';
+import { billDue } from '../lib/payments';
 
 const pad = (n) => String(n).padStart(2, '0');
 const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -1177,9 +1178,7 @@ const Dashboard = () => {
       const leadsData = leads.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
       // Calculate outstanding payments
-      const outstanding = invoicesData
-        .filter(inv => inv.status !== 'paid')
-        .reduce((sum, inv) => sum + (parseFloat(inv.total_amount) || 0), 0);
+      const outstanding = invoicesData.reduce((sum, inv) => sum + billDue(inv), 0);
 
       // Get hot leads
       const hotLeads = leadsData.filter(l => l.priority === 'hot' && l.status !== 'converted');
@@ -1200,7 +1199,7 @@ const Dashboard = () => {
 
       setDashboardData(prev => ({
         ...prev,
-        outstandingPayments: invoicesData.filter(inv => inv.status !== 'paid'),
+        outstandingPayments: invoicesData.filter(inv => billDue(inv) > 0),
         leads: pendingFollowups,
         stats: {
           ...prev.stats,

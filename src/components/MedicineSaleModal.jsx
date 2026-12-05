@@ -7,6 +7,7 @@ import { basePriceFromMRP, gstPercentForItem, batchesForItem, defaultBatchForIte
 import { todayLocalDateStr } from '../lib/formatDate';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { medicineBillDialog } from '../lib/medicineBillWhatsApp';
+import { planNewBill, formatRupees } from '../lib/payments';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 
 const emptyRow = () => ({ name: '', item_code: '', batch_number: '', quantity: 1, rate: 0, gst_percentage: 0, stock: null, inventory_id: '', id: Date.now() + Math.random() });
@@ -27,6 +28,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     phone: initialCustomer?.phone || '',
     discount: 0,
     payment_mode: 'Cash',
+    received: '', // blank = paid in full
     notes: '',
   });
   const [rows, setRows] = useState([emptyRow()]);
@@ -304,6 +306,20 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
   const calcRoundOff = () => Math.round((calcTotal() - calcRawTotal()) * 100) / 100;
   const validRows = () => rows.filter(r => r.name && parseFloat(r.rate) > 0 && parseFloat(r.quantity) > 0);
 
+  const planPayment = () => planNewBill({
+    total: calcTotal(),
+    received: formData.received,
+    mode: formData.payment_mode,
+    date: formData.sale_date,
+    user: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
+    at: new Date().toISOString(),
+  });
+  const paymentFields = (plan) => ({
+    payment_mode: !plan.payments?.length && calcTotal() > 0 ? 'Credit' : formData.payment_mode,
+    payments: plan.payments || [],
+    status: plan.status,
+  });
+
   // ── Print ───────────────────────────────────────────────────
   // Same numbering handleSave uses — called here too so "Preview & Print"
   // shows the real upcoming bill number instead of a placeholder. It's a
@@ -324,7 +340,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
       mrd_number: formData.mrd_number,
       phone: formData.phone,
       sale_date: formData.sale_date,
-      payment_mode: formData.payment_mode,
+      ...paymentFields(planPayment()),
       items: validRows(),
       subtotal: calcSubtotal(),
       taxable_amount: calcTaxableAmount(),
@@ -364,6 +380,8 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
       alert("Enter the customer's phone number to send the bill on WhatsApp.");
       return;
     }
+    const plan = planPayment();
+    if (plan.error) { alert(plan.error); return; }
     try {
       setSaving(true);
       const billNumber = await reserveNextDocumentNumber();
@@ -377,7 +395,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
         mrd_number: formData.mrd_number || '',
         phone: formData.phone || '',
         sale_date: formData.sale_date,
-        payment_mode: formData.payment_mode,
+        ...paymentFields(plan),
         items,
         subtotal: calcSubtotal(),
         taxable_amount: calcTaxableAmount(),
@@ -755,6 +773,23 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 outline-none"
                 placeholder="0"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Amount received now (₹)</label>
+              <input
+                type="number" min="0" step="0.01"
+                value={formData.received}
+                onChange={e => setFormData(f => ({ ...f, received: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 outline-none"
+                placeholder="Full amount"
+              />
+              <p className="text-xs mt-1">
+                {planPayment().error
+                  ? <span className="text-red-600 font-semibold">{planPayment().error}</span>
+                  : calcTotal() > 0 && planPayment().status !== 'paid'
+                    ? <span className="text-amber-700 font-semibold">{formatRupees(calcTotal() - planPayment().payments.reduce((s, p) => s + p.amount, 0))} will be kept as due.</span>
+                    : <span className="text-gray-500">Leave blank if paid in full.</span>}
+              </p>
             </div>
           </div>
 

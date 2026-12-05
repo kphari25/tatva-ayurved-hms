@@ -14,6 +14,7 @@ import {
   periodRange, previousRange, stepAnchor, addDays, flattenLines, summarizePeriod,
   dailySeries, pctChange,
 } from '../lib/salesAnalytics';
+import { live } from '../lib/payments';
 
 const TEAL = '#0d9488';
 const ORANGE = '#f97316';
@@ -226,7 +227,7 @@ const MedicinesSoldDashboard = () => {
   useEffect(() => {
     const unsub = onSnapshot(
       collection(db, 'medicine_sales'),
-      (snap) => { setSales(snap.docs.map(d => ({ id: d.id, ...d.data() }))); setLoading(false); },
+      (snap) => { setSales(live(snap.docs.map(d => ({ id: d.id, ...d.data() })))); setLoading(false); },
       (e) => { setError('Could not load sales: ' + e.message); setLoading(false); }
     );
     return unsub;
