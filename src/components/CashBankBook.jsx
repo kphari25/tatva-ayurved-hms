@@ -6,6 +6,7 @@ import {
 import * as XLSX from 'xlsx';
 import { db } from '../lib/firebase';
 import { buildLedger, summarize } from '../lib/cashBook';
+import { patientMoney } from '../lib/collections';
 import { getCurrentUser, isAdminUser, localDateString } from '../lib/expenses';
 import { cancelRecord } from '../lib/billing';
 import { CancelDialog } from './MoneyDialogs';
@@ -27,9 +28,11 @@ const OpeningModal = ({ settings, onClose }) => {
   const [cash, setCash] = useState(settings?.opening_cash ?? '');
   const [bank, setBank] = useState(settings?.opening_bank ?? '');
   const [date, setDate] = useState(settings?.opening_date || localDateString());
+  const [patientFrom, setPatientFrom] = useState(settings?.patient_receipts_from || '');
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
+    if (patientFrom && date && patientFrom < date) { alert('Bill money cannot start before the book does'); return; }
     if (!date) { alert('Please choose the date the book starts from'); return; }
     const user = getCurrentUser();
     setSaving(true);
@@ -38,6 +41,7 @@ const OpeningModal = ({ settings, onClose }) => {
         opening_cash: parseFloat(cash) || 0,
         opening_bank: parseFloat(bank) || 0,
         opening_date: date,
+        patient_receipts_from: patientFrom,
         updated_at: new Date().toISOString(),
         updated_by: user.email || '',
       }, { merge: true });
@@ -74,6 +78,14 @@ const OpeningModal = ({ settings, onClose }) => {
               <input type="number" step="0.01" value={bank} onChange={e => setBank(e.target.value)} className={inputCls} placeholder="0" />
             </div>
           </div>
+          <div className="border-t pt-4">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Add bill money automatically from</label>
+            <input type="date" value={patientFrom} min={date} onChange={e => setPatientFrom(e.target.value)} className={inputCls} />
+            <p className="text-xs text-gray-500 mt-1">
+              From this date, money received on invoices, medicine bills and advances appears in the book by itself.
+              Cancel any receipt typed in by hand for the same money, or it is counted twice. Leave blank to keep typing receipts.
+            </p>
+          </div>
           <div className="flex justify-end gap-3 pt-2">
             <button onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
             <button onClick={save} disabled={saving} className="px-5 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50">
@@ -87,7 +99,7 @@ const OpeningModal = ({ settings, onClose }) => {
 };
 
 // ── Receipt add / edit ──────────────────────────────────────────────────────
-const ReceiptModal = ({ receipt, onClose }) => {
+const ReceiptModal = ({ receipt, patientFrom, onClose }) => {
   const isEdit = Boolean(receipt);
   const [form, setForm] = useState({
     date: receipt?.date ? String(receipt.date).split('T')[0] : localDateString(),
@@ -140,6 +152,11 @@ const ReceiptModal = ({ receipt, onClose }) => {
           <button onClick={onClose} className="hover:bg-green-700 p-2 rounded"><X className="w-5 h-5" /></button>
         </div>
         <div className="p-6 space-y-4">
+          {patientFrom && form.date >= patientFrom && (
+            <p className="text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3">
+              Money from invoices, medicine bills and advances is added automatically. Enter only other money here.
+            </p>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
             <input type="date" value={form.date} onChange={e => set('date', e.target.value)} className={inputCls} />
@@ -181,6 +198,9 @@ const CashBankBook = () => {
   const [receipts, setReceipts] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [messExpenses, setMessExpenses] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [medicineSales, setMedicineSales] = useState([]);
+  const [advances, setAdvances] = useState([]);
   const [error, setError] = useState('');
   const [fromPick, setFromPick] = useState(null);
   const [toPick, setToPick] = useState(null);
@@ -197,6 +217,9 @@ const CashBankBook = () => {
       onSnapshot(collection(db, 'cash_book_receipts'), list(setReceipts), onErr),
       onSnapshot(collection(db, 'expenses'), list(setExpenses), onErr),
       onSnapshot(collection(db, 'mess_expenses'), list(setMessExpenses), onErr),
+      onSnapshot(collection(db, 'invoices'), list(setInvoices), onErr),
+      onSnapshot(collection(db, 'medicine_sales'), list(setMedicineSales), onErr),
+      onSnapshot(collection(db, 'patient_advances'), list(setAdvances), onErr),
     ];
     return () => unsubs.forEach(u => u());
   }, []);
@@ -204,13 +227,20 @@ const CashBankBook = () => {
   const openingCash = settings?.opening_cash || 0;
   const openingBank = settings?.opening_bank || 0;
   const openingDate = settings?.opening_date || '';
+  const patientFrom = settings?.patient_receipts_from || '';
   const from = fromPick ?? openingDate;
   const to = toPick ?? localDateString();
 
-  const { rows, unpaid } = useMemo(
-    () => buildLedger({ openingCash, openingBank, openingDate, receipts, expenses, messExpenses }),
-    [openingCash, openingBank, openingDate, receipts, expenses, messExpenses]
+  const patientRows = useMemo(
+    () => patientMoney({ invoices, medicineSales, advances }),
+    [invoices, medicineSales, advances]
   );
+  const { rows, unpaid } = useMemo(
+    () => buildLedger({ openingCash, openingBank, openingDate, receipts, expenses, messExpenses, patientRows, patientFrom }),
+    [openingCash, openingBank, openingDate, receipts, expenses, messExpenses, patientRows, patientFrom]
+  );
+  // Receipts typed in for days that bill money is already added automatically.
+  const typedSince = patientFrom ? rows.filter(r => r.kind === 'receipt' && r.date >= patientFrom).length : 0;
   const visible = useMemo(() => rows.filter(r => (!from || r.date >= from) && (!to || r.date <= to)), [rows, from, to]);
   const sum = useMemo(() => summarize(rows, openingCash, openingBank, from, to), [rows, openingCash, openingBank, from, to]);
 
@@ -221,7 +251,7 @@ const CashBankBook = () => {
     if (r.kind === 'expense') {
       try { sessionStorage.setItem('expenses_open', JSON.stringify({ id: r.id, date: r.date })); } catch { /* storage unavailable */ }
       window.dispatchEvent(new CustomEvent('navigate', { detail: 'expenses' }));
-    } else {
+    } else if (r.kind === 'mess') {
       window.dispatchEvent(new CustomEvent('navigate', { detail: 'mess-expense' }));
     }
   };
@@ -254,7 +284,11 @@ const CashBankBook = () => {
           <BookOpen className="w-8 h-8 text-teal-600" />
           <div>
             <h1 className="text-3xl font-bold text-gray-800">Cash &amp; Bank Book</h1>
-            <p className="text-gray-600 text-sm">Payments fill in live from Expenses · receipts are entered here</p>
+            <p className="text-gray-600 text-sm">
+              {patientFrom
+                ? `Bill money (from ${fmtDate(patientFrom)}) and payments fill in live · other receipts are entered here`
+                : 'Payments fill in live from Expenses · receipts are entered here'}
+            </p>
           </div>
         </div>
         {settings && (
@@ -333,6 +367,19 @@ const CashBankBook = () => {
             )}
           </div>
 
+          {!patientFrom && (
+            <p className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              Money from invoices, medicine bills and advances is not added to this book yet.
+              {isAdmin ? ' Choose a start date for it under Opening Balance.' : ' An administrator can turn it on.'}
+            </p>
+          )}
+          {typedSince > 0 && (
+            <p className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              {typedSince} receipt{typedSince === 1 ? ' was' : 's were'} typed in for dates when bill money is added automatically.
+              Check that none is the same money twice.
+            </p>
+          )}
+
           {/* Ledger */}
           <div className="bg-white rounded-xl shadow-md p-6">
             <div className="overflow-x-auto">
@@ -370,7 +417,7 @@ const CashBankBook = () => {
                       <td className="py-2 pr-3 whitespace-nowrap">{fmtDate(r.date)}</td>
                       <td className="py-2 pr-3 max-w-xs break-words">
                         {r.description || '—'}
-                        {r.kind !== 'receipt' && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 align-middle">{r.kind === 'mess' ? 'Mess Expense' : 'Expenses'}</span>}
+                        {r.kind !== 'receipt' && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 align-middle">{r.kind === 'mess' ? 'Mess Expense' : r.kind === 'patient' ? 'Billing' : 'Expenses'}</span>}
                       </td>
                       <td className="py-2 pr-3">{r.party}</td>
                       <td className="py-2 pr-3 text-right text-green-700">{blankIfZero(r.cashIn)}</td>
@@ -386,7 +433,7 @@ const CashBankBook = () => {
                             <button onClick={() => setCancelling(r.raw)} title="Cancel receipt" className="p-1.5 rounded hover:bg-red-50 text-red-600"><Trash2 className="w-4 h-4" /></button>
                           </span>
                         )}
-                        {r.kind !== 'receipt' && isAdmin && (
+                        {(r.kind === 'expense' || r.kind === 'mess') && isAdmin && (
                           <button
                             onClick={() => openPaymentSource(r)}
                             title={r.kind === 'mess' ? 'Open in Mess Expense' : 'Edit this expense in Expenses'}
@@ -417,7 +464,7 @@ const CashBankBook = () => {
         />
       )}
       {showOpening && <OpeningModal settings={settings} onClose={() => setShowOpening(false)} />}
-      {receiptModal && <ReceiptModal receipt={receiptModal.id ? receiptModal : null} onClose={() => setReceiptModal(null)} />}
+      {receiptModal && <ReceiptModal receipt={receiptModal.id ? receiptModal : null} patientFrom={patientFrom} onClose={() => setReceiptModal(null)} />}
     </div>
   );
 };

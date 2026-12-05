@@ -34,6 +34,7 @@ import Dashboard from './components/Dashboard';
 import ProfitLoss from './components/ProfitLoss';
 import ExpensesPage from './components/ExpensesPage';
 import CashBankBook from './components/CashBankBook';
+import AccountsPage from './components/AccountsPage';
 import Financials from './components/Financials';
 import AIAssist from './components/AIAssist';
 import PurchaseManagement from './components/PurchaseManagement';
@@ -403,6 +404,7 @@ function App() {
     // shared hide_admin_section toggle (see the User Info block below),
     // independent of the per-item canAccess() permission check.
     { id: 'admin-section', label: 'Administration', icon: null, isSectionHeader: true, adminOnly: true, section: 'administration' },
+    { id: 'accounts', label: 'Accounts', icon: IndianRupee, moduleId: 'accounts', section: 'administration' },
     { id: 'profit-loss', label: 'P&L Statement', icon: IndianRupee, moduleId: 'profit-loss', section: 'administration' },
     { id: 'financials', label: 'Financials', icon: Wallet, moduleId: 'financials', section: 'administration' },
     { id: 'cash-bank-book', label: 'Cash & Bank Book', icon: BookOpen, moduleId: 'cash-bank-book', section: 'administration' },
@@ -634,6 +636,7 @@ function App() {
         {currentView === 'profit-loss' && <ProfitLoss isAdmin={isAdminRole} />}
         {currentView === 'expenses' && <ExpensesPage isAdmin={isAdminRole} />}
         {currentView === 'cash-bank-book' && <CashBankBook />}
+        {currentView === 'accounts' && <AccountsPage />}
 
         {currentView === 'financials' && <Financials isAdmin={isAdminRole} />}
 
