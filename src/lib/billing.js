@@ -5,7 +5,7 @@ import { addDoc, collection, doc, runTransaction, updateDoc, increment } from 'f
 import { db } from './firebase';
 import { getCurrentUser, expenseSnapshot } from './expenses';
 import {
-  ADVANCE_MODE, advanceBalance, billDue, billPaid, billStatus, checkAmount,
+  ADVANCE_MODE, activePayments, advanceBalance, billDue, billPaid, billStatus, checkAmount,
   expenseDue, isCancelled, money, newId,
 } from './payments';
 
@@ -167,6 +167,25 @@ export const payExpense = (id, { amount, mode, date, note = '' }) =>
     logExpense(tx, 'paid', id, expense, { changes: [{ field: 'payment', label: 'Paid', from: '', to: `${value} (${mode}, ${date})` }] });
   });
 
+// For a payment entered by mistake: the amount becomes due again.
+export const reverseExpensePayment = (id, paymentId, { reason }) =>
+  runTransaction(db, async (tx) => {
+    const ref = doc(db, 'expenses', id);
+    const expense = await read(tx, ref, 'expense');
+    requireLive(expense, 'expense');
+    const payment = activePayments(expense.payments).find(p => p.id === paymentId);
+    if (!payment) throw new Error('That payment has already been reversed.');
+    const { by, at } = stamp();
+    tx.update(ref, {
+      payments: expense.payments.map(p => (p.id === paymentId
+        ? { ...p, reversed_at: at, reversed_by: by, reverse_reason: reason.trim() }
+        : p)),
+    });
+    logExpense(tx, 'reversed', id, expense, {
+      reason: `${payment.amount} (${payment.mode}, ${payment.date}): ${reason.trim()}`,
+    });
+  });
+
 // A cancelled salary expense puts its payslip back to pending.
 export const cancelExpense = (id, { reason }) =>
   runTransaction(db, async (tx) => {
@@ -174,7 +193,7 @@ export const cancelExpense = (id, { reason }) =>
     const expense = await read(tx, ref, 'expense');
     requireLive(expense, 'expense');
     if (expense.grn) throw new Error('This expense belongs to a purchase receipt and cannot be cancelled here.');
-    if ((expense.payments || []).length) throw new Error('Payments are recorded against this expense, so it cannot be cancelled.');
+    if (activePayments(expense.payments).length) throw new Error('Reverse the payments on this expense before cancelling it.');
     const payslipRef = expense.payroll_id ? doc(db, 'hr_payroll', expense.payroll_id) : null;
     const hasPayslip = payslipRef ? (await tx.get(payslipRef)).exists() : false;
     tx.update(ref, cancelledFields(reason));

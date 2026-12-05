@@ -8,11 +8,13 @@ import { expenseDue, expensePaid, formatRupees } from '../lib/payments';
 import { categoryLabel, PAYMENT_MODES } from '../lib/expenses';
 import { payExpense } from '../lib/billing';
 import { PayDialog } from './MoneyDialogs';
+import ExpensePaymentsDialog from './ExpensePaymentsDialog';
 
 const SupplierDuesTab = ({ refreshKey, onChanged }) => {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState('');
   const [paying, setPaying] = useState(null);
+  const [history, setHistory] = useState(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -62,7 +64,10 @@ const SupplierDuesTab = ({ refreshKey, onChanged }) => {
                 <td className="py-2 pr-3 text-right">{formatRupees(e.amount)}</td>
                 <td className="py-2 pr-3 text-right">{formatRupees(expensePaid(e))}</td>
                 <td className="py-2 pr-3 text-right font-semibold text-red-700">{formatRupees(expenseDue(e))}</td>
-                <td className="py-2 text-right">
+                <td className="py-2 text-right whitespace-nowrap">
+                  {e.payments?.length > 0 && (
+                    <button onClick={() => setHistory(e)} className="mr-2 px-3 py-1 border border-gray-300 rounded hover:bg-gray-50">Payments</button>
+                  )}
                   <button onClick={() => setPaying(e)} className="px-3 py-1 bg-teal-600 text-white rounded hover:bg-teal-700">Pay</button>
                 </td>
               </tr>
@@ -72,6 +77,12 @@ const SupplierDuesTab = ({ refreshKey, onChanged }) => {
           </tbody>
         </table>
       </div>
+      {history && (
+        <ExpensePaymentsDialog
+          expense={history}
+          onClose={(changed) => { setHistory(null); if (changed) { load(); onChanged?.(); } }}
+        />
+      )}
       {paying && (
         <PayDialog
           title="Record payment"

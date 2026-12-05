@@ -4,7 +4,8 @@ import { collection, getDocs, query, where, orderBy, limit } from 'firebase/fire
 import { db } from '../lib/firebase';
 import ExpenseForm from './ExpenseForm';
 import { categoryLabel, paymentModeLabel, isSystemExpense, localDateString, canCancelRecords, getCurrentUser, PAYMENT_MODES } from '../lib/expenses';
-import { live, isCancelled, isCreditExpense, expenseDue } from '../lib/payments';
+import { live, isCancelled, isCreditExpense, expenseDue, activePayments } from '../lib/payments';
+import ExpensePaymentsDialog from './ExpensePaymentsDialog';
 import { payExpense, cancelExpense } from '../lib/billing';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
 import SupplierDuesTab from './SupplierDuesTab';
@@ -45,6 +46,7 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [history, setHistory] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const canCancel = canCancelRecords(getCurrentUser());
 
@@ -140,6 +142,9 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
                       {due > 0 && (
                         <button onClick={() => setPaying(r)} className="px-3 py-1 bg-teal-600 text-white rounded-lg hover:bg-teal-700">Pay</button>
                       )}
+                      {!cancelled && r.payments?.length > 0 && (
+                        <button onClick={() => setHistory(r)} className="px-3 py-1 border border-gray-300 rounded-lg hover:bg-gray-50">Payments</button>
+                      )}
                       {cancelled ? null : locked ? (
                         <span title="Created automatically from a purchase receipt or a salary payment — read-only" className="inline-flex items-center gap-1 text-xs text-gray-500">
                           <Lock className="w-3.5 h-3.5" /> Auto
@@ -149,7 +154,7 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
                           <Pencil className="w-3.5 h-3.5" /> Edit
                         </button>
                       )}
-                      {canCancel && !cancelled && !r.grn && !r.payments?.length && (
+                      {canCancel && !cancelled && !r.grn && activePayments(r.payments).length === 0 && (
                         <button onClick={() => setCancelling(r)} className="px-3 py-1 border border-red-300 text-red-700 rounded-lg hover:bg-red-50">Cancel</button>
                       )}
                     </div>
@@ -173,6 +178,12 @@ const AllExpensesTab = ({ refreshKey, onChanged, focusDate, openFocus }) => {
           submitLabel="Record payment"
           onSave={(payment) => payExpense(paying.id, payment)}
           onClose={(saved) => { setPaying(null); if (saved) { load(); onChanged?.(); } }}
+        />
+      )}
+      {history && (
+        <ExpensePaymentsDialog
+          expense={history}
+          onClose={(changed) => { setHistory(null); if (changed) { load(); onChanged?.(); } }}
         />
       )}
       {cancelling && (
@@ -247,6 +258,7 @@ const LogTab = ({ refreshKey }) => {
             <option value="edited">Edited</option>
             <option value="paid">Paid</option>
             <option value="cancelled">Cancelled</option>
+            <option value="reversed">Payment reversed</option>
           </select>
         </div>
         <div>
@@ -282,7 +294,7 @@ const LogTab = ({ refreshKey }) => {
                 </td>
                 <td className="py-2 pr-3">
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${e.action === 'created' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
-                    {{ created: 'Added', edited: 'Edited', paid: 'Paid', cancelled: 'Cancelled' }[e.action] || e.action}
+                    {{ created: 'Added', edited: 'Edited', paid: 'Paid', cancelled: 'Cancelled', reversed: 'Payment reversed' }[e.action] || e.action}
                   </span>
                 </td>
                 <td className="py-2 pr-3 whitespace-nowrap">
@@ -290,7 +302,7 @@ const LogTab = ({ refreshKey }) => {
                   <div className="text-xs text-gray-500">{fmtMoney(e.snapshot?.amount)}</div>
                 </td>
                 <td className="py-2">
-                  {e.action === 'cancelled' ? (
+                  {e.action === 'cancelled' || e.action === 'reversed' ? (
                     <span className="text-gray-600">{e.reason}</span>
                   ) : e.action === 'edited' || e.action === 'paid' ? (
                     <ul className="space-y-0.5">

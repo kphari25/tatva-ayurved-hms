@@ -19,7 +19,12 @@ export const formatRupees = (n) => `₹${money(n).toLocaleString('en-IN', { maxi
 export const isCancelled = (record) => Boolean(record?.cancelled_at);
 export const live = (records) => records.filter(r => !isCancelled(r));
 
-const sum = (list) => money((list || []).reduce((total, p) => total + num(p.amount), 0));
+// A payment entered by mistake is reversed: kept, with who and why, and counted
+// nowhere.
+export const isReversed = (payment) => Boolean(payment?.reversed_at);
+export const activePayments = (list) => (list || []).filter(p => !isReversed(p));
+
+const sum = (list) => money(activePayments(list).reduce((total, p) => total + num(p.amount), 0));
 
 // Bills saved before payments were tracked have no `payments` list; they were
 // always treated as paid in full, and still are.

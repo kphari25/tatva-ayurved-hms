@@ -6,6 +6,7 @@ import {
   EXPENSE_CATEGORIES, PAYMENT_MODES, EXPENSE_MODES, getCurrentUser,
   diffExpense, expenseSnapshot, scanExpenseDocument, localDateString,
 } from '../lib/expenses';
+import { activePayments } from '../lib/payments';
 
 const today = () => localDateString();
 const emptyForm = () => ({
@@ -99,7 +100,7 @@ const ExpenseForm = ({ expense, onSaved, onCancel }) => {
       return;
     }
 
-    const paid = (expense?.payments || []).reduce((sum, p) => sum + p.amount, 0);
+    const paid = activePayments(expense?.payments).reduce((sum, p) => sum + p.amount, 0);
     if (paid > 0 && (formData.payment_mode !== 'credit' || amount < paid)) {
       alert(`₹${paid} has already been paid on this bill. Keep the mode as Credit and the amount at least that much.`);
       return;

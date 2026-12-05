@@ -4,7 +4,7 @@
 // Cash_Bank_Book spreadsheet, without its fixed 500-row limit.
 
 import { categoryLabel } from './expenses';
-import { live, isCreditExpense, expenseDue } from './payments';
+import { live, isCreditExpense, expenseDue, activePayments } from './payments';
 
 const dayOf = (v) => (typeof v === 'string' ? v.split('T')[0] : '');
 const num = (v) => {
@@ -70,7 +70,7 @@ export const buildLedger = ({ openingCash = 0, openingBank = 0, openingDate = ''
       return;
     }
     // Bought on credit: money leaves on each payment's own date.
-    (e.payments || []).forEach(p => {
+    activePayments(e.payments).forEach(p => {
       addPayment('expense', e.id, dayOf(p.date), p.at, label, e.vendor || '', p.mode, num(p.amount), `expense-${e.id}-${p.id}`);
     });
     const due = expenseDue(e);

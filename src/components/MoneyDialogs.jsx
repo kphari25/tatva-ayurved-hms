@@ -103,20 +103,24 @@ export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submit
 
 // `refund` is money already received that goes back to the payer. onSave gets
 // { reason, refundMode, refundDate }.
-export const CancelDialog = ({ title, summary, refund = 0, onSave, onClose }) => {
+export const CancelDialog = ({
+  title, summary, refund = 0, onSave, onClose,
+  submitLabel = 'Cancel this record',
+  explanation = 'It stays in the list marked as cancelled, and is left out of all totals. This cannot be undone.',
+}) => {
   const [reason, setReason] = useState('');
   const [refundMode, setRefundMode] = useState(RECEIPT_MODES[0]);
   const { saving, error, setError, run } = useSubmit(onClose);
 
   const submit = () => {
-    if (reason.trim().length < 3) return setError('Say why it is being cancelled.');
+    if (reason.trim().length < 3) return setError('Give the reason.');
     return run(() => onSave({ reason, refundMode, refundDate: todayLocalDateStr() }));
   };
 
   return (
-    <Shell title={title} color="bg-red-600" onClose={() => onClose(false)} onSubmit={submit} saving={saving} submitLabel="Cancel this record" error={error}>
+    <Shell title={title} color="bg-red-600" onClose={() => onClose(false)} onSubmit={submit} saving={saving} submitLabel={submitLabel} error={error}>
       {summary && <p className="text-sm text-gray-600">{summary}</p>}
-      <p className="text-sm text-gray-600">It stays in the list marked as cancelled, and is left out of all totals. This cannot be undone.</p>
+      <p className="text-sm text-gray-600">{explanation}</p>
       <Field label="Reason">
         <input type="text" value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} className={inputCls} autoFocus />
       </Field>
