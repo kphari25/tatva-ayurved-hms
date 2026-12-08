@@ -1,7 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Utensils, Plus, Search, Edit, Trash2, Save, X } from 'lucide-react';
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where } from 'firebase/firestore';
+import React, { useState, useEffect, useRef } from 'react';
+import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle } from 'lucide-react';
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML } from '../lib/dietPlan';
+import { openWhatsAppChat, toWhatsAppNumber } from '../lib/whatsapp';
+import { previewIframeStyle } from '../lib/printPreviewSize';
 
 const DietModule = () => {
   const [patients, setPatients] = useState([]);
@@ -11,6 +14,9 @@ const DietModule = () => {
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
+  const [patientSearch, setPatientSearch] = useState('');
+  const [printPreviewHtml, setPrintPreviewHtml] = useState(null);
+  const printIframeRef = useRef(null);
 
   const [formData, setFormData] = useState({
     patient_id: '',
@@ -65,11 +71,17 @@ const DietModule = () => {
 
   const handlePatientSelect = (patient) => {
     setSelectedPatient(patient);
+    setPatientSearch('');
     setFormData({
       ...formData,
       patient_id: patient.id,
-      patient_name: `${patient.first_name} ${patient.last_name}`
+      patient_name: patientFullName(patient)
     });
+  };
+
+  const clearPatient = () => {
+    setSelectedPatient(null);
+    setFormData({ ...formData, patient_id: '', patient_name: '' });
   };
 
   const handleSubmit = async (e) => {
@@ -146,6 +158,7 @@ const DietModule = () => {
       end_date: ''
     });
     setSelectedPatient(null);
+    setPatientSearch('');
     setEditingPlan(null);
     setShowAddForm(false);
   };
@@ -159,6 +172,29 @@ const DietModule = () => {
       plan.diet_type?.toLowerCase().includes(term)
     );
   };
+
+  // The number is read from the patient's record (Patient Portal), not stored
+  // on the plan, so a corrected number applies to older plans too.
+  const patientFor = (plan) => patients.find(p => p.id === plan.patient_id);
+
+  const handleWhatsApp = (plan) => {
+    const phone = patientFor(plan)?.phone;
+    if (!toWhatsAppNumber(phone)) {
+      alert(`No valid phone number for ${plan.patient_name}. Add it in Patient Portal and try again.`);
+      return;
+    }
+    openWhatsAppChat(phone, dietPlanMessage(plan));
+  };
+
+  const handlePrintFromPreview = () => {
+    const win = printIframeRef.current?.contentWindow;
+    if (!win) return;
+    win.focus();
+    win.print();
+  };
+
+  const ipPatients = patients.filter(isAdmittedIP);
+  const matchingPatients = searchPatients(ipPatients, patientSearch);
 
   return (
     <div className="p-6 bg-gray-50 min-h-screen">
@@ -192,56 +228,53 @@ const DietModule = () => {
           <form onSubmit={handleSubmit}>
             {/* Patient Selection */}
             <div className="mb-6">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Select Patient</label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search patient..."
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
-                  onChange={(e) => {
-                    const term = e.target.value.toLowerCase();
-                    // Simple patient search display
-                  }}
-                />
-              </div>
-              
-              {selectedPatient && (
-                <div className="mt-2 p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
+              <label className="block text-sm font-medium text-gray-700 mb-2">Select In-Patient</label>
+
+              {selectedPatient ? (
+                <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
                   <div>
-                    <p className="font-medium text-gray-900">
-                      {selectedPatient.first_name} {selectedPatient.last_name}
-                    </p>
+                    <p className="font-medium text-gray-900">{patientFullName(selectedPatient)}</p>
                     <p className="text-sm text-gray-600">
-                      {selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender}
+                      {selectedPatient.ip_number || selectedPatient.mrd_number || selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender} • {selectedPatient.phone || 'No phone'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPatient(null)}
-                    className="text-red-600 hover:text-red-700"
-                  >
+                  <button type="button" onClick={clearPatient} title="Change patient" className="text-red-600 hover:text-red-700">
                     <X className="w-5 h-5" />
                   </button>
                 </div>
-              )}
-
-              {!selectedPatient && (
-                <div className="mt-2 max-h-40 overflow-y-auto border border-gray-200 rounded-lg">
-                  {patients.slice(0, 5).map(patient => (
-                    <button
-                      key={patient.id}
-                      type="button"
-                      onClick={() => handlePatientSelect(patient)}
-                      className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
-                    >
-                      <p className="font-medium text-gray-900">
-                        {patient.first_name} {patient.last_name}
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                    <input
+                      type="text"
+                      value={patientSearch}
+                      onChange={(e) => setPatientSearch(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                      placeholder="Search admitted in-patients by name or IP number..."
+                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="mt-2 max-h-52 overflow-y-auto border border-gray-200 rounded-lg">
+                    {matchingPatients.length === 0 ? (
+                      <p className="p-3 text-sm text-gray-500">
+                        {loading ? 'Loading patients...' : ipPatients.length === 0 ? 'No in-patients are admitted right now.' : 'No admitted in-patient matches that search.'}
                       </p>
-                      <p className="text-sm text-gray-600">{patient.patient_number}</p>
-                    </button>
-                  ))}
-                </div>
+                    ) : matchingPatients.map(patient => (
+                      <button
+                        key={patient.id}
+                        type="button"
+                        onClick={() => handlePatientSelect(patient)}
+                        className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
+                      >
+                        <p className="font-medium text-gray-900">{patientFullName(patient)}</p>
+                        <p className="text-sm text-gray-600">
+                          {[patient.ip_number, patient.mrd_number || patient.patient_number, patient.room_number && `Room ${patient.room_number}`].filter(Boolean).join(' • ')}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
 
@@ -441,13 +474,29 @@ const DietModule = () => {
                 </div>
                 <div className="flex gap-2">
                   <button
+                    onClick={() => setPrintPreviewHtml(buildDietPlanHTML(plan, patientFor(plan)))}
+                    title="Print diet plan"
+                    className="p-2 text-gray-600 hover:bg-gray-100 rounded"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => handleWhatsApp(plan)}
+                    title={patientFor(plan)?.phone ? `Send on WhatsApp to ${patientFor(plan).phone}` : 'No phone number on file'}
+                    className="p-2 text-green-600 hover:bg-green-50 rounded"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                  </button>
+                  <button
                     onClick={() => handleEdit(plan)}
+                    title="Edit diet plan"
                     className="p-2 text-blue-600 hover:bg-blue-50 rounded"
                   >
                     <Edit className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => handleDelete(plan.id)}
+                    title="Delete diet plan"
                     className="p-2 text-red-600 hover:bg-red-50 rounded"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -504,6 +553,26 @@ const DietModule = () => {
           ))
         )}
       </div>
+
+      {printPreviewHtml && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex flex-col items-center z-50 p-4 overflow-auto">
+          <div className="flex gap-3 mb-3">
+            <button onClick={handlePrintFromPreview} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2">
+              <Printer className="w-4 h-4" /> Print
+            </button>
+            <button onClick={() => setPrintPreviewHtml(null)} className="px-4 py-2 bg-white rounded-lg hover:bg-gray-100 flex items-center gap-2">
+              <X className="w-4 h-4" /> Close
+            </button>
+          </div>
+          <iframe
+            ref={printIframeRef}
+            title="Diet plan print preview"
+            srcDoc={printPreviewHtml}
+            style={previewIframeStyle('A4')}
+            className="bg-white shadow-2xl shrink-0 max-w-full"
+          />
+        </div>
+      )}
     </div>
   );
 };
