@@ -8,6 +8,9 @@ import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
+import TherapyRoomSelect from './TherapyRoomSelect';
+import { useDayAppointments } from '../lib/useDayAppointments';
+import { bookingConflict, needsTherapyRoom, sameSlot } from '../lib/therapyAvailability';
 import TherapistLiveBoard from './TherapistLiveBoard';
 import { DURATION_OPTIONS, durationOf } from '../lib/appointmentDuration';
 
@@ -69,13 +72,15 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
           ...initialData,
           therapistIds: initialData.therapistIds || (initialData.therapistId ? [initialData.therapistId] : []),
           therapistNames: initialData.therapistNames || (initialData.therapistName ? [initialData.therapistName] : []),
+          therapyRoom: initialData.therapy_room || '',
         }
-      : { patient: '', time: '', type: '', date: todayISO(), called_in_date: toDateStr(new Date()), called_in_time: toTimeStr(new Date()), status: 'scheduled', therapistIds: [], therapistNames: [], doctorId: '', doctorName: '', patientId: '', room_number: '', room_type: '' }
+      : { patient: '', time: '', type: '', date: todayISO(), called_in_date: toDateStr(new Date()), called_in_time: toTimeStr(new Date()), status: 'scheduled', therapistIds: [], therapistNames: [], doctorId: '', doctorName: '', patientId: '', room_number: '', room_type: '', therapyRoom: '' }
   );
   const [error, setError] = useState('');
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   const linkedPatient = formData.patientId ? patients.find(p => p.id === formData.patientId) : null;
   const isIP = formData.type === 'IP' || linkedPatient?.patient_type === 'IP';
+  const day = useDayAppointments(formData.date);
 
   useEffect(() => {
     if (!isIP) return;
@@ -137,7 +142,19 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
       setError('Called-in date and time are required.');
       return;
     }
-    onSave(formData);
+    const booking = { ...formData, therapyRoom: needsTherapyRoom(formData) ? formData.therapyRoom : '' };
+    if (!sameSlot(booking, initialData) && booking.status !== 'cancelled') {
+      if (!day.loaded) {
+        setError('Still checking therapist and room availability. Please try again in a moment.');
+        return;
+      }
+      const conflict = bookingConflict(booking, day.appointments, initialData?.id);
+      if (conflict) {
+        setError(conflict);
+        return;
+      }
+    }
+    onSave(booking);
   };
 
   return (
@@ -280,7 +297,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
             </select>
           </div>
 
-          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} />
+          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} fields={formData} day={day} excludeId={initialData?.id} />
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Duration</label>
@@ -295,6 +312,9 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
             </select>
             <p className="text-xs text-gray-500 mt-1">Used by the Live board to show when the therapist is busy and when they are free.</p>
           </div>
+          {needsTherapyRoom(formData) && (
+            <TherapyRoomSelect fields={formData} day={day} excludeId={initialData?.id} onChange={(room) => setFormData(f => ({ ...f, therapyRoom: room }))} />
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
             <select
@@ -835,6 +855,7 @@ const AppointmentScheduling = () => {
         doctorName: formData.doctorName || '',
         room_number: isIPBooking ? (formData.room_number || '') : '',
         room_type: isIPBooking ? (formData.room_type || '') : '',
+        therapy_room: formData.therapyRoom || '',
       };
       if (editingAppointment) {
         await updateDoc(doc(db, 'appointments', editingAppointment.id), payload);
@@ -1242,6 +1263,7 @@ const AppointmentScheduling = () => {
                                     {apt.therapistNames?.length > 0 ? apt.therapistNames.join(', ') : apt.therapistName}
                                   </p>
                                 )}
+                                {apt.therapy_room && <p className="text-xs text-gray-600 mt-0.5">🚪 {apt.therapy_room}</p>}
                                 <span className={`inline-block mt-2 px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[apt.status] || STATUS_STYLES.scheduled}`}>
                                   {apt.status ? apt.status.charAt(0).toUpperCase() + apt.status.slice(1) : 'Scheduled'}
                                 </span>

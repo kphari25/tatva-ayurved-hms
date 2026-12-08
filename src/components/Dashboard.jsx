@@ -13,8 +13,11 @@ import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import PatientRegistrationNew from './PatientRegistrationNew';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
+import TherapyRoomSelect from './TherapyRoomSelect';
+import { useDayAppointments } from '../lib/useDayAppointments';
+import { bookingConflict, needsTherapyRoom, sameSlot, bookingsOf, minutesOfDay, therapistIdsOf } from '../lib/therapyAvailability';
 import DurationSelect from './DurationSelect';
-import { durationOf } from '../lib/appointmentDuration';
+import { durationOf, fmtClock } from '../lib/appointmentDuration';
 import { billDue } from '../lib/payments';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -151,11 +154,13 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     therapistNames: appointment?.therapistNames || (appointment?.therapistName ? [appointment.therapistName] : []),
     roomNumber: appointment?.room_number || '',
     roomType: appointment?.room_type || '',
+    therapyRoom: appointment?.therapy_room || '',
     sendWhatsApp: false,
     sendDoctorWhatsApp: false,
   });
   const [error, setError] = useState('');
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
+  const day = useDayAppointments(formData.date);
 
   useEffect(() => {
     if (formData.type !== 'IP') return;
@@ -211,6 +216,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
         therapistNames: formData.therapistNames,
         roomNumber: formData.roomNumber,
         roomType: formData.roomType,
+        therapyRoom: formData.therapyRoom,
         sendWhatsApp: formData.sendWhatsApp,
         sendDoctorWhatsApp: formData.sendDoctorWhatsApp,
       });
@@ -251,7 +257,19 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
       setError('Choose a doctor who has a phone number on file to send them a WhatsApp.');
       return;
     }
-    onSave(formData);
+    const booking = { ...formData, therapyRoom: needsTherapyRoom(formData) ? formData.therapyRoom : '' };
+    if (!sameSlot(booking, appointment) && appointment?.status !== 'cancelled') {
+      if (!day.loaded) {
+        setError('Still checking therapist and room availability. Please try again in a moment.');
+        return;
+      }
+      const conflict = bookingConflict(booking, day.appointments, appointment?.id);
+      if (conflict) {
+        setError(conflict);
+        return;
+      }
+    }
+    onSave(booking);
   };
 
   return (
@@ -384,8 +402,11 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               ))}
             </select>
           </div>
-          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} />
+          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} fields={formData} day={day} excludeId={appointment?.id} />
           <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
+          {needsTherapyRoom(formData) && (
+            <TherapyRoomSelect fields={formData} day={day} excludeId={appointment?.id} onChange={(room) => setFormData(f => ({ ...f, therapyRoom: room }))} />
+          )}
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -460,12 +481,14 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
     therapistNames: initialFields?.therapistNames || [],
     roomNumber: initialFields?.roomNumber || '',
     roomType: initialFields?.roomType || '',
+    therapyRoom: initialFields?.therapyRoom || '',
     sendWhatsApp: initialFields?.sendWhatsApp || false,
     sendDoctorWhatsApp: initialFields?.sendDoctorWhatsApp || false,
   });
   const [error, setError] = useState('');
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   const isIP = fields.type === 'IP' || patient?.patient_type === 'IP';
+  const day = useDayAppointments(fields.date);
 
   useEffect(() => {
     if (!isIP) return;
@@ -498,7 +521,17 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
       setError('Called-in date and time are required.');
       return;
     }
-    onConfirm(fields);
+    const booking = { ...fields, therapyRoom: needsTherapyRoom(fields) ? fields.therapyRoom : '' };
+    if (!day.loaded) {
+      setError('Still checking therapist and room availability. Please try again in a moment.');
+      return;
+    }
+    const conflict = bookingConflict(booking, day.appointments);
+    if (conflict) {
+      setError(conflict);
+      return;
+    }
+    onConfirm(booking);
   };
 
   const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim();
@@ -593,8 +626,11 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               ))}
             </select>
           </div>
-          <TherapistMultiSelect therapists={therapists} selectedIds={fields.therapistIds} onToggle={handleToggleTherapist} />
+          <TherapistMultiSelect therapists={therapists} selectedIds={fields.therapistIds} onToggle={handleToggleTherapist} fields={fields} day={day} />
           <DurationSelect value={fields.duration_minutes} type={fields.type} onChange={(m) => setFields(f => ({ ...f, duration_minutes: m }))} />
+          {needsTherapyRoom(fields) && (
+            <TherapyRoomSelect fields={fields} day={day} onChange={(room) => setFields(f => ({ ...f, therapyRoom: room }))} />
+          )}
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -1107,28 +1143,33 @@ const Dashboard = () => {
   // Therapist schedule — derived from the full roster + today's appointments,
   // so it stays correct regardless of which of those two loads/updates first
   // (previously this was clobbered by a separate effect that reset it to []).
+  // "Busy" means in a session right now; the clock re-checks every 30 s.
+  const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
-    const sessionsByTherapist = {};
-    todayAppointments.forEach(a => {
-      const ids = (a.therapistIds && a.therapistIds.length) ? a.therapistIds : (a.therapistId ? [a.therapistId] : []);
-      ids.forEach(id => {
-        if (!sessionsByTherapist[id]) sessionsByTherapist[id] = { sessions: 0, nextSlot: null };
-        sessionsByTherapist[id].sessions += 1;
-        if (!sessionsByTherapist[id].nextSlot) sessionsByTherapist[id].nextSlot = a.time;
-      });
-    });
+    const interval = setInterval(() => setClock(new Date()), 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    // A new appointment can arrive between ticks, so read the time here.
+    const now = new Date();
+    const nowMin = minutesOfDay(now);
+    const bookings = bookingsOf(todayAppointments, now);
     const therapistSchedule = therapists.map(t => {
-      const s = sessionsByTherapist[t.id];
+      const mine = bookings.filter(b => therapistIdsOf(b).includes(t.id));
+      const current = mine.find(b => b.start <= nowMin && b.end > nowMin);
+      const next = mine.find(b => b.start > nowMin);
       return {
         id: t.id,
         therapist: t.name,
-        sessions: s ? s.sessions : 0,
-        nextSlot: s ? s.nextSlot : null,
-        availability: s && s.sessions > 0 ? 'busy' : 'available',
+        sessions: mine.length,
+        nextSlot: next ? fmtClock(next.start) : '—',
+        availability: current ? 'busy' : 'available',
+        status: current ? `Busy until ${fmtClock(current.end)}` : 'Free now',
       };
     });
     setDashboardData(prev => ({ ...prev, therapistSchedule }));
-  }, [todayAppointments, therapists]);
+  }, [todayAppointments, therapists, clock]);
 
   // Keep the greeting in sync with the current time in India
   useEffect(() => {
@@ -1278,6 +1319,7 @@ const Dashboard = () => {
           therapistNames: formData.therapistNames || [],
           room_number: formData.type === 'IP' ? (formData.roomNumber || '') : '',
           room_type: formData.type === 'IP' ? (formData.roomType || '') : '',
+          therapy_room: formData.therapyRoom || '',
         });
 
         if (editingAppointment.lead_id) {
@@ -1309,6 +1351,7 @@ const Dashboard = () => {
           therapistNames: formData.therapistNames || [],
           room_number: formData.type === 'IP' ? (formData.roomNumber || '') : '',
           room_type: formData.type === 'IP' ? (formData.roomType || '') : '',
+          therapy_room: formData.therapyRoom || '',
           createdAt: new Date().toISOString()
         });
 
@@ -1422,6 +1465,7 @@ const Dashboard = () => {
         therapistNames: fields.therapistNames || [],
         room_number: isIPBooking ? (fields.roomNumber || '') : '',
         room_type: isIPBooking ? (fields.roomType || '') : '',
+        therapy_room: fields.therapyRoom || '',
         createdAt: new Date().toISOString(),
       });
 
@@ -1814,6 +1858,7 @@ const Dashboard = () => {
                                   🩺 {doctorWithDesignation(doctors, apt.doctorName)}
                                 </p>
                               )}
+                              {apt.therapy_room && <p className="text-xs text-gray-600 mt-0.5">🚪 {apt.therapy_room}</p>}
                               {(apt.therapistNames?.length > 0 || apt.therapistName) && (
                                 <p className="text-xs text-purple-600 flex items-center gap-1 mt-0.5">
                                   👤 {apt.therapistNames?.length > 0 ? apt.therapistNames.join(', ') : apt.therapistName}
@@ -1928,6 +1973,7 @@ const Dashboard = () => {
                                 🩺 {doctorWithDesignation(doctors, apt.doctorName)}
                               </p>
                             )}
+                            {apt.therapy_room && <p className="text-xs text-gray-600 mt-0.5">🚪 {apt.therapy_room}</p>}
                             {(apt.therapistNames?.length > 0 || apt.therapistName) && (
                               <p className="text-xs text-purple-600 flex items-center gap-1 mt-0.5">
                                 👤 {apt.therapistNames?.length > 0 ? apt.therapistNames.join(', ') : apt.therapistName}
@@ -2143,7 +2189,7 @@ const Dashboard = () => {
                         ? 'bg-green-100 text-green-800' 
                         : 'bg-red-100 text-red-800'
                     }`}>
-                      {therapist.availability}
+                      {therapist.status}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs text-gray-600">
