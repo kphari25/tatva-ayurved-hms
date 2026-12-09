@@ -92,8 +92,13 @@ export const buildDietPlanPdfBase64 = async (plan, patient) => {
   }
 };
 
-export const dietPlanPdfFilename = (plan) =>
-  `Diet-Plan-${String(plan?.patient_name || 'copy').replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`;
+// Part of a plan (see selectDays) gets its day numbers in the name.
+export const dietPlanPdfFilename = (plan) => {
+  const nums = (plan?.days || []).map(d => d.number).filter(Boolean);
+  const part = plan?.total_days > (plan?.days?.length || 0) && nums.length
+    ? (nums.length === 1 ? `-Day${nums[0]}` : `-Days${nums[0]}-${nums[nums.length - 1]}`) : '';
+  return `Diet-Plan-${String(plan?.patient_name || 'copy').replace(/[^A-Za-z0-9-]+/g, '_')}${part}.pdf`;
+};
 
 export const medicineSalePdfFilename = (sale) =>
   `Bill-${String(sale?.bill_number || sale?.customer_name || 'copy').replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`;

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle } from 'lucide-react';
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate } from '../lib/dietPlan';
+import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays } from '../lib/dietPlan';
 import { toWhatsAppNumber, dietPlanTemplate, dietPlanPdfEnabled } from '../lib/whatsapp';
 import { buildDietPlanPdfBase64, dietPlanPdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
@@ -48,6 +48,7 @@ const DietModule = () => {
   const [printPreviewHtml, setPrintPreviewHtml] = useState(null);
   const printIframeRef = useRef(null);
   const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
+  const [dayPick, setDayPick] = useState(null); // { plan, action: 'whatsapp' | 'print', mode, from, to } — which days to send or print
 
   const [formData, setFormData] = useState(blankForm);
   const [activeDay, setActiveDay] = useState(0);
@@ -226,6 +227,28 @@ const DietModule = () => {
   // on the plan, so a corrected number applies to older plans too.
   const patientFor = (plan) => patients.find(p => p.id === plan.patient_id);
 
+  // A plan of several days asks which days first (all, one day, or a range).
+  const askDays = (plan, action) => {
+    const n = dietPlanDays(plan).length;
+    if (n <= 1) { runAction(plan, action); return; }
+    const todayIdx = dayIndexOn(dietPlanDays(plan), isoDate(new Date()));
+    setDayPick({ plan, action, mode: 'all', from: (todayIdx ?? 0) + 1, to: n });
+  };
+
+  const runAction = (plan, action) => {
+    if (action === 'print') setPrintPreviewHtml(buildDietPlanHTML(plan, patientFor(plan)));
+    else handleWhatsApp(plan);
+  };
+
+  const confirmDays = () => {
+    const { plan, action, mode, from, to } = dayPick;
+    const n = dietPlanDays(plan).length;
+    const a = mode === 'all' ? 1 : from;
+    const b = mode === 'all' ? n : mode === 'one' ? from : Math.max(from, to);
+    setDayPick(null);
+    runAction(selectDays(plan, a, b), action);
+  };
+
   const handleWhatsApp = (plan) => {
     const phone = patientFor(plan)?.phone;
     if (!toWhatsAppNumber(phone)) {
@@ -238,7 +261,7 @@ const DietModule = () => {
       invoiceCopy: {
         enabled: dietPlanPdfEnabled,
         required: true,
-        template: dietPlanTemplate(plan.patient_name, plan.start_date),
+        template: dietPlanTemplate(plan.patient_name, dietPlanDays(plan)[0]?.date || plan.start_date),
         buildPdf: () => buildDietPlanPdfBase64(plan, patientFor(plan)),
         filename: dietPlanPdfFilename(plan),
       },
@@ -554,14 +577,17 @@ const DietModule = () => {
                 </div>
                 <div className="flex gap-2">
                   <button
-                    onClick={() => setPrintPreviewHtml(buildDietPlanHTML(plan, patientFor(plan)))}
+                    onClick={() => askDays(plan, 'print')}
                     title="Print diet plan"
                     className="p-2 text-gray-600 hover:bg-gray-100 rounded"
                   >
                     <Printer className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => handleWhatsApp(plan)}
+                    onClick={() => {
+                      if (!toWhatsAppNumber(patientFor(plan)?.phone)) { handleWhatsApp(plan); return; } // shows the no-number message
+                      askDays(plan, 'whatsapp');
+                    }}
                     title={patientFor(plan)?.phone ? `Send on WhatsApp to ${patientFor(plan).phone}` : 'No phone number on file'}
                     className="p-2 text-green-600 hover:bg-green-50 rounded"
                   >
@@ -650,6 +676,49 @@ const DietModule = () => {
           ))
         )}
       </div>
+
+      {dayPick && (() => {
+        const n = dietPlanDays(dayPick.plan).length;
+        const dayLabel = (i) => `Day ${i + 1} · ${shortDate(dietPlanDays(dayPick.plan)[i].date)}`;
+        const sel = 'px-3 py-1.5 border border-gray-300 rounded-lg text-sm bg-white';
+        const set = (patch) => setDayPick(p => ({ ...p, ...patch }));
+        return (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[70] p-4">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
+              <div className="flex items-center justify-between px-6 py-4 border-b">
+                <h3 className="text-lg font-bold text-gray-900">{dayPick.action === 'print' ? 'Print' : 'Send'} which days?</h3>
+                <button onClick={() => setDayPick(null)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="p-6 space-y-3 text-sm text-gray-800">
+                <p className="text-gray-600">{dayPick.plan.patient_name} · {n}-day plan</p>
+                <label className="flex items-center gap-2">
+                  <input type="radio" checked={dayPick.mode === 'all'} onChange={() => set({ mode: 'all' })} /> All {n} days
+                </label>
+                <label className="flex items-center gap-2 flex-wrap">
+                  <input type="radio" checked={dayPick.mode === 'one'} onChange={() => set({ mode: 'one' })} /> One day only
+                  <select value={dayPick.from} onChange={(e) => set({ mode: 'one', from: Number(e.target.value) })} className={sel}>
+                    {Array.from({ length: n }, (_, i) => <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 flex-wrap">
+                  <input type="radio" checked={dayPick.mode === 'range'} onChange={() => set({ mode: 'range', to: Math.max(dayPick.from, dayPick.to) })} /> From
+                  <select value={dayPick.from} onChange={(e) => { const f = Number(e.target.value); set({ mode: 'range', from: f, to: Math.max(f, dayPick.to) }); }} className={sel}>
+                    {Array.from({ length: n }, (_, i) => <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                  to
+                  <select value={Math.max(dayPick.from, dayPick.to)} onChange={(e) => set({ mode: 'range', to: Number(e.target.value) })} className={sel}>
+                    {Array.from({ length: n }, (_, i) => i + 1 >= dayPick.from && <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="flex gap-3 px-6 pb-6">
+                <button onClick={() => setDayPick(null)} className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">Cancel</button>
+                <button onClick={confirmDays} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">Continue</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {waDialog && (
         <WhatsAppSendDialog
