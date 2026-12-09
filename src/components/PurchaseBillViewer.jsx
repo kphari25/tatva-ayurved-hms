@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Pencil, Search, Trash2, X } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -39,7 +39,8 @@ const Detail = ({ label, value }) => (
 // `kind` ('purchase' | 'opening_balance') limits the list to that kind of entry
 // (entries saved before Opening Balance existed count as 'purchase'). `onEdit`
 // adds an Edit button for admins; the caller loads the entry back into the grid.
-const PurchaseBillViewer = ({ batch, kind, onClose, onDeleted, onEdit }) => {
+// `highlightItem` (an inventory item) marks that medicine's line in the invoice.
+const PurchaseBillViewer = ({ batch, highlightItem, kind, onClose, onDeleted, onEdit }) => {
   const [bills, setBills] = useState(null);
   const [error, setError] = useState('');
   const [term, setTerm] = useState('');
@@ -47,6 +48,19 @@ const PurchaseBillViewer = ({ batch, kind, onClose, onDeleted, onEdit }) => {
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState('');
   const isAdmin = isAdminUser(getCurrentUser());
+  const itemsRef = useRef(null);
+
+  // The batch records which invoice line added it; older invoices fall back to
+  // matching the medicine's name or code.
+  const norm = (x) => String(x ?? '').trim().toLowerCase();
+  const isHighlighted = (line, index) => {
+    if (!highlightItem) return false;
+    if (batch && selected && batch.purchase_bill_id === selected.id && Number.isInteger(batch.purchase_bill_line)) return index === batch.purchase_bill_line;
+    return norm(line.item_name) === norm(highlightItem.item_name) || (!!norm(line.item_code) && norm(line.item_code) === norm(highlightItem.item_code));
+  };
+  useEffect(() => {
+    if (selected) itemsRef.current?.querySelector('[data-hit="1"]')?.scrollIntoView({ block: 'center' });
+  }, [selected]);
 
   useEffect(() => {
     getDocs(collection(db, 'purchase_bills'))
@@ -214,7 +228,7 @@ const PurchaseBillViewer = ({ batch, kind, onClose, onDeleted, onEdit }) => {
               <Detail label="Saved By" value={selected.created_by} />
               </>)}
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" ref={itemsRef}>
               <table className="border-collapse text-sm">
                 <thead>
                   <tr className="bg-gray-100">
@@ -224,7 +238,7 @@ const PurchaseBillViewer = ({ batch, kind, onClose, onDeleted, onEdit }) => {
                 </thead>
                 <tbody>
                   {selected.items.map((line, i) => (
-                    <tr key={i}>
+                    <tr key={i} data-hit={isHighlighted(line, i) ? '1' : undefined} className={isHighlighted(line, i) ? 'bg-yellow-200 font-semibold' : ''}>
                       <td className={`${td} text-gray-400`}>{i + 1}</td>
                       {COLUMNS.map(c => <td key={c.key} className={`${td} ${c.type === 'number' ? 'text-right' : ''}`}>{cellText(line, c)}</td>)}
                     </tr>

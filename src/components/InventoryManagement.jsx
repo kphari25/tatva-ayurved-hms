@@ -76,6 +76,7 @@ const InventoryManagement = () => {
   const [editingItem, setEditingItem] = useState(null);
   const [expandedRow, setExpandedRow] = useState(null); // For showing detailed view
   const [invoiceBatch, setInvoiceBatch] = useState(null); // batch whose invoice is open
+  const [invoiceItem, setInvoiceItem] = useState(null); // the medicine that batch belongs to (highlighted in the invoice)
 
   // Sales history — loaded once (lazily, on first row expand) and cached,
   // then filtered per-item client-side. medicine_sales has no per-item
@@ -1109,7 +1110,7 @@ const InventoryManagement = () => {
                                         <td className="px-3 py-2">
                                           {/* Only Manual Entry invoices are saved in a form that can be opened. */}
                                           {b.purchase_bill_id || b.purchase_header ? (
-                                            <button onClick={() => setInvoiceBatch(b)} className="text-blue-600 hover:underline font-medium" title="View invoice">
+                                            <button onClick={() => { setInvoiceItem(item); setInvoiceBatch(b); }} className="text-blue-600 hover:underline font-medium" title="View invoice">
                                               {b.vendor_invoice_number || (b.opening_balance ? 'Opening balance' : 'View invoice')}
                                             </button>
                                           ) : (b.vendor_invoice_number || <span className="text-gray-400">-</span>)}
@@ -1284,7 +1285,7 @@ const InventoryManagement = () => {
 
       {/* Add Medicine Modal */}
       {invoiceBatch && (
-        <PurchaseBillViewer batch={invoiceBatch} onClose={() => setInvoiceBatch(null)} onDeleted={reloadAfterInvoiceDelete} />
+        <PurchaseBillViewer batch={invoiceBatch} highlightItem={invoiceItem} onClose={() => { setInvoiceBatch(null); setInvoiceItem(null); }} onDeleted={reloadAfterInvoiceDelete} />
       )}
 
       {showAddMedicine && (
