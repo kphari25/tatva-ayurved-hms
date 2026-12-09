@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { IndianRupee, Printer, RefreshCw, ChevronDown, ChevronRight, Calendar } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { getFinancialsStartDate, setFinancialsStartDate } from '../lib/appSettings';
+import { getFinancialsStartDate, setFinancialsStartDate, getPLStartDate, setPLStartDate } from '../lib/appSettings';
 import { escapeHtml } from '../lib/escapeHtml';
 import { profitLossLines, linesBetween, profitLossTotals, recordsToCheck, dayKey } from '../lib/accounts';
 import RecordsToCheck from './RecordsToCheck';
@@ -69,6 +69,10 @@ const Financials = ({ isAdmin = false }) => {
   const [startDate, setStartDateState] = useState(undefined);
   const [startDateDraft, setStartDateDraft] = useState('');
   const [savingStartDate, setSavingStartDate] = useState(false);
+  // The P&L Statement has its own start date; it is shown here too so both can be set together.
+  const [plStartDate, setPlStartDateState] = useState(undefined);
+  const [plDraft, setPlDraft] = useState('');
+  const [savingPl, setSavingPl] = useState(false);
   const [rangeMode, setRangeMode] = useState('this-month');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -77,6 +81,24 @@ const Financials = ({ isAdmin = false }) => {
   useEffect(() => {
     getFinancialsStartDate().then((d) => { setStartDateState(d); setStartDateDraft(d); });
   }, []);
+
+  useEffect(() => {
+    getPLStartDate().then((d) => { setPlStartDateState(d); setPlDraft(d); });
+  }, []);
+
+  const savePlStartDate = async (value) => {
+    try {
+      setSavingPl(true);
+      await setPLStartDate(value);
+      setPlStartDateState(value);
+      setPlDraft(value);
+    } catch (error) {
+      console.error('Error saving P&L start date:', error);
+      alert('Could not save the P&L start date: ' + error.message);
+    } finally {
+      setSavingPl(false);
+    }
+  };
 
   useEffect(() => {
     if (startDate === undefined) return; // wait for the start date to load
@@ -348,6 +370,28 @@ const Financials = ({ isAdmin = false }) => {
             </div>
           ) : (
             <span className="text-xs text-blue-700">Only an admin can change this date.</span>
+          )}
+          {isAdmin && plStartDate !== undefined && (
+            <div className="w-full flex flex-wrap items-center gap-2 border-t border-blue-200 pt-3">
+              <span className="flex-1 min-w-[16rem]">
+                The <strong>P&amp;L Statement</strong> has its own start date
+                {plStartDate ? <>, currently <strong>{new Date(plStartDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</strong></> : <>, currently <strong>all dates</strong></>}.
+                Keep it the same as the Financials date so the two agree.
+              </span>
+              <input
+                type="date"
+                value={plDraft}
+                onChange={(e) => setPlDraft(e.target.value)}
+                className="px-3 py-1.5 border border-blue-300 rounded-lg bg-white text-gray-800"
+              />
+              <button
+                onClick={() => savePlStartDate(plDraft)}
+                disabled={savingPl || plDraft === plStartDate}
+                className="px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              >
+                Save P&amp;L start date
+              </button>
+            </div>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
