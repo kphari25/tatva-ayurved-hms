@@ -52,6 +52,15 @@ export const dietPlanDays = (plan) => (Array.isArray(plan.days) && plan.days.len
 export const resizeDays = (days, start, count) =>
   Array.from({ length: count }, (_, i) => ({ ...(days[i] || emptyDay()), date: start ? addDays(start, i) : '' }));
 
+// Just days from..to (1-based, inclusive) of a plan, for sending or printing part
+// of it. Each keeps its own number so a single day still reads "Day 3 of 7".
+export const selectDays = (plan, from, to) => {
+  const all = dietPlanDays(plan);
+  const a = Math.max(1, Math.min(from, all.length));
+  const b = Math.max(a, Math.min(to, all.length));
+  return { ...plan, total_days: all.length, days: all.slice(a - 1, b).map((d, i) => ({ ...d, number: a + i })) };
+};
+
 // Which day of the plan is on the given date (null if the date is outside it).
 export const dayIndexOn = (days, iso) => { const i = days.findIndex(d => d.date === iso); return i >= 0 ? i : null; };
 
@@ -70,7 +79,7 @@ export const dietPlanMessage = (plan) => {
 
   const blocks = days.map((day, i) => {
     const out = [''];
-    out.push(days.length > 1 ? `*Day ${i + 1}${day.date ? ` - ${fmtLong(day.date)}` : ''}*` : (day.date ? `From: ${fmtDate(day.date)}` : ''));
+    out.push((plan.total_days ?? days.length) > 1 ? `*Day ${day.number ?? i + 1}${day.date ? ` - ${fmtLong(day.date)}` : ''}*` : (day.date ? `From: ${fmtDate(day.date)}` : ''));
     MEALS.forEach(([key, label]) => { if (day[key]?.trim()) out.push(`${label}: ${day[key].trim().replace(/\n+/g, ', ')}`); });
     if (day.notes?.trim()) out.push(`Note: ${day.notes.trim()}`);
     return out.filter((l, j) => j === 0 || l).join('\n');
@@ -83,7 +92,7 @@ export const dietPlanMessage = (plan) => {
     used += block.length;
     shown++;
   }
-  if (shown < blocks.length) lines.push('', `(Days ${shown + 1}-${blocks.length} are in the full plan we will share.)`);
+  if (shown < blocks.length) lines.push('', '(The remaining days are in the full plan we will share.)');
   if (plan.notes?.trim()) lines.push('', '*Notes*', plan.notes.trim());
   lines.push('', `- ${HOSPITAL.name}, ${HOSPITAL.phone}`);
   return lines.join('\n');
@@ -120,10 +129,10 @@ export const buildDietPlanHTML = (plan, patient) => {
     <div class="tagline">${esc(HOSPITAL.tagline)}</div>
     <div class="orn"><i></i></div>
     <div class="menu-title">Wellness Menu</div>
-    <div class="day-line">${days.length > 1 ? `Day ${i + 1} of ${days.length}  ·  ` : ''}${esc(fmtLong(day.date))}</div>
+    <div class="day-line">${(plan.total_days ?? days.length) > 1 ? `Day ${day.number ?? i + 1} of ${plan.total_days ?? days.length}  ·  ` : ''}${esc(fmtLong(day.date))}</div>
     <div class="for">Specially prepared for</div>
     <div class="guest">${esc(plan.patient_name)}</div>
-    ${patient?.age ? `<div class="meta">${esc(patient.age)} yrs${patient.gender ? ` · ${esc(patient.gender)}` : ''}${patient.ip_number ? ` · ${esc(patient.ip_number)}` : ''}</div>` : ''}
+    ${[patient?.gender, patient?.ip_number].filter(Boolean).length ? `<div class="meta">${[patient.gender, patient.ip_number].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
     ${heading ? `<div class="diet">${esc(heading)}</div>` : ''}
     <div class="orn small"><i></i></div>
     <div class="courses">
