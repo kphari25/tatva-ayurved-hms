@@ -10,7 +10,7 @@
 
 import { verifySessionToken } from './_lib/session.js';
 
-const MAX_PDF_BYTES = 2.5 * 1024 * 1024; // base64 adds ~33%, so this keeps the request under Vercel's 4.5 MB body limit
+const MAX_PDF_BYTES = 3 * 1024 * 1024; // base64 adds ~33%, so this keeps the request (~4 MB) under Vercel's 4.5 MB body limit
 
 // Same rule as send-whatsapp.js / src/lib/whatsapp.js: numbers written with a
 // country code are used as given; a plain 10-digit number is Indian (+91).
