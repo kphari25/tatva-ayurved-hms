@@ -4,7 +4,7 @@ import { escapeHtml as esc, escapeHtmlMultiline as escLines } from './escapeHtml
 import { HOSPITAL } from './invoicePrint';
 import { toLocalDate } from './whatsapp';
 
-const MEALS = [
+export const MEALS = [
   ['breakfast', 'Breakfast'],
   ['mid_morning', 'Mid-Morning Snack'],
   ['lunch', 'Lunch'],
@@ -32,45 +32,112 @@ export const searchPatients = (patients, term) => {
 };
 
 const fmtDate = (d) => (d ? toLocalDate(d).toLocaleDateString('en-IN') : '');
+const fmtLong = (d) => (d ? toLocalDate(d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '');
+const pad = (n) => String(n).padStart(2, '0');
 
+// Local calendar date as YYYY-MM-DD (toISOString would give the UTC date, which
+// is yesterday before 5:30 am in India).
+export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const addDays = (iso, n) => { const d = toLocalDate(iso); d.setDate(d.getDate() + n); return isoDate(d); };
+
+// A plan runs for one or more days, each with its own menu. Plans saved before
+// days existed hold one set of meals on the plan itself — read as a single day.
+export const emptyDay = (date = '') => ({ date, breakfast: '', mid_morning: '', lunch: '', evening_snack: '', dinner: '', notes: '' });
+export const dayHasContent = (day) => MEALS.some(([key]) => day[key]?.trim()) || !!day.notes?.trim();
+export const dietPlanDays = (plan) => (Array.isArray(plan.days) && plan.days.length
+  ? plan.days
+  : [{ ...emptyDay(plan.start_date || ''), ...Object.fromEntries(MEALS.map(([key]) => [key, plan[key] || ''])) }]);
+
+// The same days, re-dated from \`start\` and cut or extended to \`count\` days.
+export const resizeDays = (days, start, count) =>
+  Array.from({ length: count }, (_, i) => ({ ...(days[i] || emptyDay()), date: start ? addDays(start, i) : '' }));
+
+// Which day of the plan is on the given date (null if the date is outside it).
+export const dayIndexOn = (days, iso) => { const i = days.findIndex(d => d.date === iso); return i >= 0 ? i : null; };
+
+// WhatsApp chat text (used when the PDF send is not switched on): one block
+// per day, cut short so the chat link stays within what WhatsApp accepts.
 export const dietPlanMessage = (plan) => {
+  const days = dietPlanDays(plan);
   const lines = [
     `Dear ${plan.patient_name}, here is your diet plan from ${HOSPITAL.name}.`,
     '',
     `Diet type: ${plan.diet_type}`,
     plan.calories_target ? `Calories target: ${plan.calories_target} kcal` : '',
-    plan.start_date ? `From: ${fmtDate(plan.start_date)}${plan.end_date ? ` to ${fmtDate(plan.end_date)}` : ''}` : '',
     plan.allergies ? `Allergies: ${plan.allergies}` : '',
     plan.restrictions ? `Restrictions: ${plan.restrictions}` : '',
   ].filter((line, i) => i < 2 || line);
 
-  MEALS.forEach(([key, label]) => {
-    if (plan[key]?.trim()) lines.push('', `*${label}*`, plan[key].trim());
+  const blocks = days.map((day, i) => {
+    const out = [''];
+    out.push(days.length > 1 ? `*Day ${i + 1}${day.date ? ` - ${fmtLong(day.date)}` : ''}*` : (day.date ? `From: ${fmtDate(day.date)}` : ''));
+    MEALS.forEach(([key, label]) => { if (day[key]?.trim()) out.push(`${label}: ${day[key].trim().replace(/\n+/g, ', ')}`); });
+    if (day.notes?.trim()) out.push(`Note: ${day.notes.trim()}`);
+    return out.filter((l, j) => j === 0 || l).join('\n');
   });
+  let used = lines.join('\n').length;
+  let shown = 0;
+  for (const block of blocks) {
+    if (used + block.length > 1500 && shown > 0) break;
+    lines.push(block);
+    used += block.length;
+    shown++;
+  }
+  if (shown < blocks.length) lines.push('', `(Days ${shown + 1}-${blocks.length} are in the full plan we will share.)`);
   if (plan.notes?.trim()) lines.push('', '*Notes*', plan.notes.trim());
   lines.push('', `- ${HOSPITAL.name}, ${HOSPITAL.phone}`);
   return lines.join('\n');
 };
 
-// `patient` may be undefined (record since deleted) — the plan's own name is used.
+// "Oats, Green tea" / one dish per line → one line per dish. Commas inside
+// brackets ("Dal (moong, toor)") stay together.
+const dishes = (text) => String(text || '')
+  .split(/\n|,(?![^(]*\))/)
+  .map(x => x.trim())
+  .filter(Boolean);
+
+// Printed as a menu card — one A4 page per day, laid out like a restaurant menu
+// (ivory card, gold double frame, serif type, one dish per line). \`patient\` may
+// be undefined (record since deleted) — the plan's own name is used.
 export const buildDietPlanHTML = (plan, patient) => {
-  const info = [
-    ['Name', plan.patient_name],
-    patient && ['Age & Sex', `${patient.age || '—'} yrs, ${patient.gender || '—'}`],
-    patient && ['MRD No', patient.mrd_number || patient.patient_number || '—'],
-    patient?.ip_number && ['IP No', patient.ip_number],
-    ['From', fmtDate(plan.start_date) || '—'],
-    plan.end_date && ['To', fmtDate(plan.end_date)],
+  const days = dietPlanDays(plan);
+  const heading = [plan.diet_type, plan.calories_target ? `${plan.calories_target} kcal` : ''].filter(Boolean).join('  ·  ');
+  const avoid = [
+    plan.allergies && `Allergies: ${esc(plan.allergies)}`,
+    plan.restrictions && `Restrictions: ${esc(plan.restrictions)}`,
   ].filter(Boolean);
 
-  const details = [
-    ['Diet Type', plan.diet_type],
-    ['Calories Target', plan.calories_target ? `${plan.calories_target} kcal` : ''],
-    ['Allergies', plan.allergies],
-    ['Restrictions', plan.restrictions],
-  ].filter(([, value]) => value);
-
-  const meals = MEALS.filter(([key]) => plan[key]?.trim());
+  const page = (day, i) => {
+    const courses = MEALS.filter(([key]) => day[key]?.trim()).map(([key, label]) => ({ label, items: dishes(day[key]) }));
+    const total = courses.reduce((n, c) => n + c.items.length, 0);
+    const density = total > 30 ? 'tight' : total > 18 ? 'dense' : '';
+    const notes = [day.notes, plan.notes].map(x => (x || '').trim()).filter(Boolean);
+    return `
+  <section class="page ${density}">
+    <div class="frame"></div>
+    <img class="logo" src="/logo.png" alt="" onerror="this.style.display='none'">
+    <div class="brand">TATVA AYURVED</div>
+    <div class="tagline">${esc(HOSPITAL.tagline)}</div>
+    <div class="orn"><i></i></div>
+    <div class="menu-title">Wellness Menu</div>
+    <div class="day-line">${days.length > 1 ? `Day ${i + 1} of ${days.length}  ·  ` : ''}${esc(fmtLong(day.date))}</div>
+    <div class="for">Specially prepared for</div>
+    <div class="guest">${esc(plan.patient_name)}</div>
+    ${patient?.age ? `<div class="meta">${esc(patient.age)} yrs${patient.gender ? ` · ${esc(patient.gender)}` : ''}${patient.ip_number ? ` · ${esc(patient.ip_number)}` : ''}</div>` : ''}
+    ${heading ? `<div class="diet">${esc(heading)}</div>` : ''}
+    <div class="orn small"><i></i></div>
+    <div class="courses">
+      ${courses.length ? courses.map(c => `<div class="course"><div class="course-name">${c.label}</div>${c.items.map(x => `<div class="dish">${esc(x)}</div>`).join('')}</div>`).join('<div class="sep"></div>') : '<div class="dish soft">The menu for this day will be confirmed.</div>'}
+    </div>
+    <div class="bottom">
+      ${avoid.length ? `<div class="avoid">${avoid.join(' &nbsp;·&nbsp; ')}</div>` : ''}
+      ${notes.map(n => `<div class="note">${escLines(n)}</div>`).join('')}
+      <div class="orn small"><i></i></div>
+      <div class="foot">${esc(HOSPITAL.address)}  ·  ${esc(HOSPITAL.phone)}  ·  ${esc(HOSPITAL.website)}</div>
+      <div class="foot reg">Reg No: ${esc(HOSPITAL.regNo)}</div>
+    </div>
+  </section>`;
+  };
 
   return `<!DOCTYPE html>
 <html>
@@ -79,54 +146,47 @@ export const buildDietPlanHTML = (plan, patient) => {
   <title>Diet Plan – ${esc(plan.patient_name)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: Arial, sans-serif; font-size: 14px; line-height: 1.4; color: #000; background: #fff; }
-    @page { size: A4; margin: 15mm 12mm; }
-    @media screen { body { padding: 15mm 12mm; } }
-    @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1a5f4e; padding-bottom: 10px; margin-bottom: 12px; }
-    .header img { height: 64px; margin-bottom: 4px; }
-    .brand { font-size: 21px; font-weight: bold; letter-spacing: 1px; color: #1a5f4e; }
-    .tagline { font-size: 11px; color: #666; }
-    .info td { padding: 0 0 4px; }
-    .info td:first-child { font-weight: bold; padding-right: 6px; white-space: nowrap; }
-    .title { text-align: center; font-size: 19px; font-weight: bold; text-decoration: underline; margin: 4px 0 14px; letter-spacing: 1px; }
-    table.grid { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
-    table.grid th, table.grid td { border: 1px solid #aaa; padding: 7px 9px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-    table.grid th { background: #f0f0f0; width: 170px; }
-    table.grid tr { break-inside: avoid; }
-    .section-title { font-weight: bold; margin-bottom: 4px; }
-    .page-footer { text-align: center; font-size: 11px; color: #555; border-top: 6px solid #1a5f4e; padding-top: 8px; margin-top: 40px; break-inside: avoid; }
+    @page { size: A4; margin: 0; }
+    body { background: #f7f1e3; color: #2c2a25; font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', Palatino, serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .page { position: relative; width: 210mm; height: 296.8mm; padding: 15mm 20mm 13mm; display: flex; flex-direction: column; align-items: center; text-align: center; background: #f7f1e3; overflow: hidden; break-after: page; page-break-after: always; }
+    .page:last-child { break-after: auto; page-break-after: auto; }
+    .frame { position: absolute; inset: 6mm; border: 1.6px solid #b08d3c; pointer-events: none; }
+    .frame::after { content: ''; position: absolute; inset: 1.5mm; border: 0.6px solid #b08d3c; }
+    .logo { height: 21mm; margin-bottom: 7px; }
+    .brand { font-size: 19px; letter-spacing: 0.42em; padding-left: 0.42em; color: #8a6a22; font-weight: bold; }
+    .tagline { font-size: 11px; font-style: italic; color: #7d7769; margin-top: 3px; letter-spacing: 0.05em; }
+    .orn { display: flex; align-items: center; gap: 9px; width: 58%; margin: 12px 0; }
+    .orn::before, .orn::after { content: ''; flex: 1; height: 1px; background: #b08d3c; }
+    .orn i { width: 7px; height: 7px; background: #b08d3c; transform: rotate(45deg); flex: none; }
+    .orn.small { width: 34%; margin: 10px 0; }
+    .menu-title { font-size: 31px; font-style: italic; letter-spacing: 0.06em; color: #2c2a25; }
+    .day-line { font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: #8a6a22; margin-top: 7px; }
+    .for { font-size: 11px; font-style: italic; color: #7d7769; margin-top: 14px; }
+    .guest { font-size: 22px; letter-spacing: 0.08em; margin-top: 2px; }
+    .meta { font-size: 11px; color: #7d7769; margin-top: 3px; letter-spacing: 0.08em; }
+    .diet { font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #8a6a22; margin-top: 7px; }
+    .courses { width: 100%; display: flex; flex-direction: column; align-items: center; }
+    .course { width: 100%; }
+    .course-name { font-size: 12px; letter-spacing: 0.34em; padding-left: 0.34em; text-transform: uppercase; color: #8a6a22; font-weight: bold; margin-bottom: 5px; }
+    .dish { font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+    .dish.soft { font-style: italic; color: #7d7769; margin-top: 30px; }
+    .sep { width: 9px; height: 9px; margin: 11px 0 10px; position: relative; }
+    .sep::before { content: ''; position: absolute; left: -26px; width: 61px; top: 4px; border-top: 1px solid #c9b27a; }
+    .bottom { margin-top: auto; width: 100%; display: flex; flex-direction: column; align-items: center; }
+    .avoid { font-size: 12px; font-style: italic; color: #5b5648; margin-bottom: 4px; }
+    .note { font-size: 12px; font-style: italic; color: #5b5648; max-width: 135mm; margin-bottom: 3px; line-height: 1.45; }
+    .foot { font-size: 10px; letter-spacing: 0.08em; color: #7d7769; }
+    .foot.reg { margin-top: 2px; font-size: 9px; }
+    .dense .dish { font-size: 13.5px; line-height: 1.4; }
+    .dense .sep { margin: 8px 0 7px; }
+    .tight .dish { font-size: 12.5px; line-height: 1.3; }
+    .tight .sep { margin: 5px 0 5px; }
+    .tight .course-name { margin-bottom: 2px; }
+    .tight .orn { margin: 7px 0; }
+    @media screen { body { background: #d8d2c2; } .page { margin: 0 auto 14px; } }
   </style>
 </head>
-<body>
-  <div class="header">
-    <div>
-      <img src="/logo.png" alt="" onerror="this.style.display='none'">
-      <div class="brand">TATVA AYURVED</div>
-      <div class="tagline">${esc(HOSPITAL.tagline)}</div>
-    </div>
-    <table class="info">
-      ${info.map(([label, value]) => `<tr><td>${esc(label)}</td><td>: ${esc(value)}</td></tr>`).join('')}
-    </table>
-  </div>
-
-  <div class="title">DIET PLAN</div>
-
-  ${details.length ? `<table class="grid">
-    ${details.map(([label, value]) => `<tr><th>${label}</th><td>${esc(value)}</td></tr>`).join('')}
-  </table>` : ''}
-
-  ${meals.length ? `<div class="section-title">Daily Meal Plan</div>
-  <table class="grid">
-    ${meals.map(([key, label]) => `<tr><th>${label}</th><td>${escLines(plan[key].trim())}</td></tr>`).join('')}
-  </table>` : ''}
-
-  ${plan.notes?.trim() ? `<div class="section-title">Additional Notes</div><p>${escLines(plan.notes.trim())}</p>` : ''}
-
-  <div class="page-footer">
-    ${HOSPITAL.address} &nbsp;|&nbsp; ${HOSPITAL.phone} &nbsp;|&nbsp; ${HOSPITAL.website}<br>
-    Reg No: ${HOSPITAL.regNo}
-  </div>
+<body>${days.map(page).join('')}
 </body>
 </html>`;
 };
