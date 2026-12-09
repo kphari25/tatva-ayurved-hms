@@ -63,6 +63,7 @@ Set in Vercel → project → Settings → Environment Variables, then **Redeplo
 | `WHATSAPP_API_VERSION` | Config | e.g. `v25.0` |
 | `VITE_WHATSAPP_API_ENABLED` | Config (browser-visible on purpose) | `true` = automatic mode, `false` = one-click |
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | Config, optional | WABA ID, used only by the status check |
+| `VITE_WHATSAPP_DIET_PLAN_ENABLED` | Config | `true` once the `diet_plan` template is approved — Diet Module sends the plan as a PDF (needs automatic mode on too) |
 | `VITE_WHATSAPP_INVOICE_PDF_ENABLED` | Config | `true` once the `invoice_copy` template is approved — turns on the "Attach the invoice PDF" option (needs automatic mode on too) |
 
 Never put the token in a `VITE_` variable — that would expose it in the browser bundle.
@@ -80,6 +81,7 @@ Created in **WhatsApp Manager → Message templates**. All are **Utility**, lang
 | `appointment_confirmation` | 1 name, 2 type, 3 date, 4 time, 5 doctor | Dear {{1}}, your {{2}} at Tatva Ayurved is scheduled on {{3}} at {{4}} with {{5}}. Please arrive 10 minutes early. |
 | `doctor_appointment_notice` | 1 doctor, 2 patient, 3 MRD no., 4 type, 5 date, 6 time, 7 notes | Hello {{1}}, an appointment is scheduled. Patient: {{2}} ({{3}}). Type: {{4}}. Date: {{5}} at {{6}}. Notes: {{7}}. Please check the schedule for details. |
 
+| `diet_plan` | header = PDF document; 1 name, 2 start date | Dear {{1}}, please find attached your diet plan from Tatva Ayurved, starting {{2}}. For any queries, please contact Tatva Ayurved. |
 | `invoice_copy` | header = PDF document; 1 name, 2 invoice no., 3 date, 4 total | Dear {{1}}, please find attached your invoice {{2}} dated {{3}} from Tatva Ayurved. Total amount: Rs.{{4}}. For any queries, please contact Tatva Ayurved. |
 
 `welcome_patient` was rejected (Meta classed it as Marketing) — it is unused.

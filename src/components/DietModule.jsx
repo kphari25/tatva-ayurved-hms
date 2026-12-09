@@ -3,7 +3,9 @@ import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle }
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML } from '../lib/dietPlan';
-import { openWhatsAppChat, toWhatsAppNumber } from '../lib/whatsapp';
+import { toWhatsAppNumber, dietPlanTemplate, dietPlanPdfEnabled } from '../lib/whatsapp';
+import { buildDietPlanPdfBase64, dietPlanPdfFilename } from '../lib/invoicePdf';
+import WhatsAppSendDialog from './WhatsAppSendDialog';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 
 const DietModule = () => {
@@ -17,6 +19,7 @@ const DietModule = () => {
   const [patientSearch, setPatientSearch] = useState('');
   const [printPreviewHtml, setPrintPreviewHtml] = useState(null);
   const printIframeRef = useRef(null);
+  const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
 
   const [formData, setFormData] = useState({
     patient_id: '',
@@ -183,7 +186,17 @@ const DietModule = () => {
       alert(`No valid phone number for ${plan.patient_name}. Add it in Patient Portal and try again.`);
       return;
     }
-    openWhatsAppChat(phone, dietPlanMessage(plan));
+    setWaDialog({
+      phone,
+      chatMessage: dietPlanMessage(plan),
+      invoiceCopy: {
+        enabled: dietPlanPdfEnabled,
+        required: true,
+        template: dietPlanTemplate(plan.patient_name, plan.start_date),
+        buildPdf: () => buildDietPlanPdfBase64(plan, patientFor(plan)),
+        filename: dietPlanPdfFilename(plan),
+      },
+    });
   };
 
   const handlePrintFromPreview = () => {
@@ -553,6 +566,16 @@ const DietModule = () => {
           ))
         )}
       </div>
+
+      {waDialog && (
+        <WhatsAppSendDialog
+          heading="Send diet plan on WhatsApp"
+          phone={waDialog.phone}
+          chatMessage={waDialog.chatMessage}
+          invoiceCopy={waDialog.invoiceCopy}
+          onClose={() => setWaDialog(null)}
+        />
+      )}
 
       {printPreviewHtml && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex flex-col items-center z-50 p-4 overflow-auto">
