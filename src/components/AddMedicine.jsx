@@ -12,7 +12,7 @@ import ManualEntryGrid from './ManualEntryGrid';
 // Import Invoice flows so multi-batch tracking doesn't get clobbered.
 const AddMedicine = ({ item, onClose, onSuccess }) => {
   const isEditMode = !!item;
-  const [manualMode, setManualMode] = useState(false);
+  const [gridMode, setGridMode] = useState(null); // null | 'purchase' (Manual Entry) | 'opening' (Opening Balance)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [existingMedicines, setExistingMedicines] = useState([]);
@@ -416,8 +416,8 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
     }
   };
 
-  if (manualMode && !isEditMode) {
-    return <ManualEntryGrid onClose={onClose} onSuccess={onSuccess} onSwitchToForm={() => setManualMode(false)} />;
+  if (gridMode && !isEditMode) {
+    return <ManualEntryGrid key={gridMode} mode={gridMode} onClose={onClose} onSuccess={onSuccess} onSwitchToForm={() => setGridMode(null)} onSwitchMode={setGridMode} />;
   }
 
   return (
@@ -440,7 +440,8 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
         {!isEditMode && (
           <div className="flex gap-1 px-6 pt-3 border-b border-gray-200">
             <button className="px-4 py-2 text-sm font-medium text-blue-700 border-b-2 border-blue-600">Single Entry Form</button>
-            <button type="button" onClick={() => setManualMode(true)} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent">Manual Entry</button>
+            <button type="button" onClick={() => setGridMode('purchase')} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent">Manual Entry</button>
+            <button type="button" onClick={() => setGridMode('opening')} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent">Opening Balance</button>
           </div>
         )}
 

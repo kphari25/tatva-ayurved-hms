@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Pencil, Search, Trash2, X } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES } from '../lib/gstCategories';
@@ -21,6 +21,11 @@ const cellText = (line, col) => {
   return line[col.key];
 };
 
+const isOpening = (bill) => bill?.kind === 'opening_balance';
+const billLabel = (bill) => (isOpening(bill)
+  ? `Opening Balance ${fmtDate(bill.header.stock_date)}`
+  : bill.header.invoice_no || bill.header.ref_no || '(no number)');
+
 const Detail = ({ label, value }) => (
   <div>
     <div className="text-xs font-medium text-gray-500">{label}</div>
@@ -31,7 +36,10 @@ const Detail = ({ label, value }) => (
 // Recall of invoices saved from the Manual Entry grid. Admins can delete one,
 // which also takes its stock back out of inventory. Given a batch from an
 // inventory item, it opens straight on the invoice that added it.
-const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
+// `kind` ('purchase' | 'opening_balance') limits the list to that kind of entry
+// (entries saved before Opening Balance existed count as 'purchase'). `onEdit`
+// adds an Edit button for admins; the caller loads the entry back into the grid.
+const PurchaseBillViewer = ({ batch, kind, onClose, onDeleted, onEdit }) => {
   const [bills, setBills] = useState(null);
   const [error, setError] = useState('');
   const [term, setTerm] = useState('');
@@ -46,7 +54,7 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
         const loaded = snap.docs
           .map(d => ({ ...d.data(), id: d.id }))
           .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-        setBills(loaded);
+        setBills(batch || !kind ? loaded : loaded.filter(b => (b.kind || 'purchase') === kind));
         if (!batch) return;
         const match = loaded.find(b => isBillOfBatch(b, batch));
         if (match) setSelected(match);
@@ -56,12 +64,12 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
         console.error('Error loading purchase bills:', err);
         setError('Could not load invoices: ' + err.message);
       });
-  }, [batch]);
+  }, [batch, kind]);
 
   const open = (bill) => { setError(''); setNotice(''); setSelected(bill); };
 
   const handleDelete = async () => {
-    const label = selected.header.invoice_no || selected.header.ref_no || '(no number)';
+    const label = billLabel(selected);
     try {
       setDeleting(true);
       setError('');
@@ -90,8 +98,9 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
   };
 
   const q = term.trim().toLowerCase();
-  const matches = (bills || []).filter(b => !q || [b.header.invoice_no, b.header.ref_no, b.header.party]
+  const matches = (bills || []).filter(b => !q || [b.header.invoice_no, b.header.ref_no, b.header.party, ...(isOpening(b) ? [fmtDate(b.header.stock_date), ...b.items.map(i => i.item_name)] : [])]
     .some(v => String(v || '').toLowerCase().includes(q)));
+  const openingList = kind === 'opening_balance';
   const th = 'border border-gray-300 px-2 py-2 text-left font-semibold text-gray-700 whitespace-nowrap';
   const td = 'border border-gray-300 px-2 py-1.5 whitespace-nowrap';
   const h = selected?.header;
@@ -104,12 +113,17 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
             {selected && (
               <button onClick={() => { setError(''); setSelected(null); }} className="p-1 text-gray-500 hover:text-gray-800" title="Back to list"><ArrowLeft className="w-5 h-5" /></button>
             )}
-            <h3 className="text-lg font-bold text-gray-800">{selected ? `Invoice ${h.invoice_no || h.ref_no || '(no number)'}` : 'Find Invoice'}</h3>
+            <h3 className="text-lg font-bold text-gray-800">{selected ? (isOpening(selected) ? billLabel(selected) : `Invoice ${billLabel(selected)}`) : (openingList ? 'Find Opening Balance' : 'Find Invoice')}</h3>
           </div>
           <div className="flex items-center gap-2">
+            {selected && isAdmin && onEdit && (
+              <button onClick={() => onEdit(selected)} disabled={deleting} className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-700 border border-blue-600 rounded-lg hover:bg-blue-50 disabled:opacity-50">
+                <Pencil className="w-4 h-4" /> Edit
+              </button>
+            )}
             {selected && isAdmin && (
               <button onClick={handleDelete} disabled={deleting} className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-700 border border-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50">
-                <Trash2 className="w-4 h-4" /> {deleting ? 'Please wait...' : 'Delete Invoice'}
+                <Trash2 className="w-4 h-4" /> {deleting ? 'Please wait...' : (isOpening(selected) ? 'Delete Entry' : 'Delete Invoice')}
               </button>
             )}
             <button onClick={onClose} className="p-2 text-gray-500 hover:text-gray-800" title="Close"><X className="w-5 h-5" /></button>
@@ -129,7 +143,7 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
                   value={term}
                   onChange={e => setTerm(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) open(matches[0]); }}
-                  placeholder="Invoice No, Ref. No or supplier"
+                  placeholder={openingList ? 'Date or medicine name' : 'Invoice No, Ref. No or supplier'}
                   className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
                 />
               </div>
@@ -143,19 +157,27 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
                 <table className="w-full border-collapse text-sm">
                   <thead>
                     <tr className="bg-gray-100">
-                      {['Invoice No', 'Ref. No', 'Date', 'Party', 'MOP', 'Medicines', 'Purchase Value'].map(l => <th key={l} className={th}>{l}</th>)}
+                      {(openingList ? ['Stock Date', 'Medicines', 'Purchase Value'] : ['Invoice No', 'Ref. No', 'Date', 'Party', 'MOP', 'Medicines', 'Purchase Value']).map(l => <th key={l} className={th}>{l}</th>)}
                     </tr>
                   </thead>
                   <tbody>
                     {matches.map(b => (
                       <tr key={b.id} onClick={() => open(b)} className="cursor-pointer hover:bg-blue-50">
-                        <td className={td}>
-                          <button className="text-blue-700 font-medium hover:underline">{b.header.invoice_no || '—'}</button>
-                        </td>
-                        <td className={td}>{b.header.ref_no || '—'}</td>
-                        <td className={td}>{fmtDate(b.header.invoice_date)}</td>
-                        <td className={td}>{b.header.party || '—'}</td>
-                        <td className={td}>{b.header.mop}</td>
+                        {isOpening(b) ? (
+                          <td className={td}>
+                            <button className="text-blue-700 font-medium hover:underline">{fmtDate(b.header.stock_date) || '—'}</button>
+                          </td>
+                        ) : (
+                          <>
+                            <td className={td}>
+                              <button className="text-blue-700 font-medium hover:underline">{b.header.invoice_no || '—'}</button>
+                            </td>
+                            <td className={td}>{b.header.ref_no || '—'}</td>
+                            <td className={td}>{fmtDate(b.header.invoice_date)}</td>
+                            <td className={td}>{b.header.party || '—'}</td>
+                            <td className={td}>{b.header.mop}</td>
+                          </>
+                        )}
                         <td className={`${td} text-right`}>{b.items.length}</td>
                         <td className={`${td} text-right`}>{money(b.total_purchase_value)}</td>
                       </tr>
@@ -168,6 +190,12 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
         ) : (
           <div className="flex-1 overflow-auto px-6 py-4 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 p-3 bg-gray-100 border border-gray-300 rounded-lg">
+              {isOpening(selected) ? (
+                <>
+                  <Detail label="Stock Date" value={fmtDate(h.stock_date)} />
+                  <Detail label="Saved By" value={selected.created_by} />
+                </>
+              ) : (<>
               <Detail label="Invoice No" value={h.invoice_no} />
               <Detail label="Ref. No" value={h.ref_no} />
               <Detail label="Date" value={fmtDate(h.invoice_date)} />
@@ -184,6 +212,7 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
               <Detail label="Supply" value={selected.supply_type} />
               <Detail label="Flood Cess" value={h.collect_flood_cess ? 'Yes' : 'No'} />
               <Detail label="Saved By" value={selected.created_by} />
+              </>)}
             </div>
             <div className="overflow-x-auto">
               <table className="border-collapse text-sm">
@@ -204,7 +233,7 @@ const PurchaseBillViewer = ({ batch, onClose, onDeleted }) => {
               </table>
             </div>
             <p className="text-sm font-semibold text-gray-800">
-              {selected.items.length} medicine{selected.items.length === 1 ? '' : 's'} · Purchase value {money(selected.total_purchase_value)} (before GST and discount)
+              {selected.items.length} medicine{selected.items.length === 1 ? '' : 's'} · {isOpening(selected) ? 'Opening value' : 'Purchase value'} {money(selected.total_purchase_value)} (before GST and discount)
             </p>
           </div>
         )}

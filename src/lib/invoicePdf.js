@@ -1,5 +1,6 @@
 import { buildInvoicePrintHTML } from './invoicePrint';
 import { buildMedicineSalePrintHTML } from './medicineSalePrint';
+import { buildDietPlanHTML } from './dietPlan';
 
 // Renders an invoice, laid out exactly as it prints (A4 portrait), into a PDF in
 // the browser and returns it as base64 (no data: prefix). html2canvas and jsPDF
@@ -62,6 +63,12 @@ export const buildInvoicePdfBase64 = (invoiceData) => buildPdfBase64FromHtml(bui
 
 // A Medicine Sale bill, laid out as it prints (A4 portrait).
 export const buildMedicineSalePdfBase64 = (sale) => buildPdfBase64FromHtml(buildMedicineSalePrintHTML(sale, 'A4', 'portrait'));
+
+// A diet plan sheet, with the same layout as its printout.
+export const buildDietPlanPdfBase64 = (plan, patient) => buildPdfBase64FromHtml(buildDietPlanHTML(plan, patient));
+
+export const dietPlanPdfFilename = (plan) =>
+  `Diet-Plan-${String(plan?.patient_name || 'copy').replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`;
 
 export const medicineSalePdfFilename = (sale) =>
   `Bill-${String(sale?.bill_number || sale?.customer_name || 'copy').replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`;

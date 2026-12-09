@@ -1110,7 +1110,7 @@ const InventoryManagement = () => {
                                           {/* Only Manual Entry invoices are saved in a form that can be opened. */}
                                           {b.purchase_bill_id || b.purchase_header ? (
                                             <button onClick={() => setInvoiceBatch(b)} className="text-blue-600 hover:underline font-medium" title="View invoice">
-                                              {b.vendor_invoice_number || 'View invoice'}
+                                              {b.vendor_invoice_number || (b.opening_balance ? 'Opening balance' : 'View invoice')}
                                             </button>
                                           ) : (b.vendor_invoice_number || <span className="text-gray-400">-</span>)}
                                         </td>

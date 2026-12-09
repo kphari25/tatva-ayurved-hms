@@ -13,19 +13,22 @@ import { openWhatsAppChat, previewTemplate, sendTemplate, sendDocumentTemplate, 
 // `invoiceCopy` ({ template, buildPdf, filename }) adds an "Attach the invoice
 // PDF" option: the PDF is built in the browser and sent with the invoice_copy
 // template. `invoiceCopyHint` explains why it isn't available (e.g. unsaved).
+// Other documents (the diet plan) use the same prop with `required` and their
+// own `enabled` switch, and need no text-only `template`.
 const WhatsAppSendDialog = ({ phone, template, chatMessage, onClose, onSent, heading = 'Send on WhatsApp', invoiceCopy, invoiceCopyHint }) => {
   const [state, setState] = useState('confirm'); // confirm | sending | sent | failed
   const [error, setError] = useState('');
-  const canAttach = invoicePdfEnabled && !!invoiceCopy;
+  const canAttach = !!invoiceCopy && (invoiceCopy.enabled ?? invoicePdfEnabled);
   const [attachPdf, setAttachPdf] = useState(true);
   const withPdf = canAttach && (invoiceCopy.required || attachPdf);
+  const viaApi = withPdf || (whatsappApiEnabled && !!template);
   const number = toWhatsAppNumber(phone);
   const preview = withPdf
     ? previewTemplate(invoiceCopy.template)
-    : (whatsappApiEnabled && template ? previewTemplate(template) : chatMessage);
+    : (viaApi ? previewTemplate(template) : chatMessage);
 
   const handleSend = async () => {
-    if (!whatsappApiEnabled || !template) {
+    if (!viaApi) {
       if (openWhatsAppChat(phone, chatMessage)) onClose();
       return;
     }
@@ -36,8 +39,8 @@ const WhatsAppSendDialog = ({ phone, template, chatMessage, onClose, onSent, hea
         const pdfBase64 = await invoiceCopy.buildPdf();
         res = await sendDocumentTemplate(phone, invoiceCopy.template, pdfBase64, invoiceCopy.filename);
       } catch (e) {
-        console.error('Invoice PDF build failed:', e);
-        res = { success: false, error: 'Could not create the invoice PDF.' };
+        console.error('PDF build failed:', e);
+        res = { success: false, error: 'Could not create the PDF.' };
       }
     } else {
       res = await sendTemplate(phone, template);
@@ -128,7 +131,7 @@ const WhatsAppSendDialog = ({ phone, template, chatMessage, onClose, onSent, hea
                     ? (withPdf ? 'Creating PDF & sending…' : 'Sending…')
                     : state === 'failed'
                       ? 'Try again'
-                      : whatsappApiEnabled && template ? 'Send' : 'Open WhatsApp'}
+                      : viaApi ? 'Send' : 'Open WhatsApp'}
                 </button>
               </>
             )}

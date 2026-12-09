@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Save, X, Package, Trash2, AlertCircle, Search } from 'lucide-react';
+import { Plus, Save, X, Package, Trash2, AlertCircle, Search, Pencil } from 'lucide-react';
 import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
@@ -7,6 +7,7 @@ import { COLUMNS } from '../lib/manualEntryColumns';
 import PurchaseRibbon from './PurchaseRibbon';
 import PurchaseBillViewer from './PurchaseBillViewer';
 import { emptyPurchaseHeader, supplyType } from '../lib/purchaseHeader';
+import { checkBillDeletion, deleteBill } from '../lib/purchaseBillDelete';
 
 const today = () => new Date().toISOString().split('T')[0];
 // A counter, because timestamp + random could give two rows the same id.
@@ -26,9 +27,34 @@ const matchCategory = (v) => {
   return GST_CATEGORIES.find(c => c.key === s || c.label.toLowerCase().startsWith(s) || s.startsWith(c.key))?.key || '';
 };
 
-const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
-  const [rows, setRows] = useState(() => Array.from({ length: 10 }, () => emptyRow()));
-  const [header, setHeader] = useState(() => emptyPurchaseHeader(today()));
+// Unsaved rows are kept in this browser every two minutes, one draft per tab and
+// user, so a closed window or a crash doesn't lose a long entry.
+const DRAFT_EVERY_MS = 2 * 60 * 1000;
+const loadDraft = (key) => {
+  try {
+    const d = JSON.parse(localStorage.getItem(key) || 'null');
+    if (d && Array.isArray(d.rows) && d.rows.some(r => !isBlank(r))) return d;
+  } catch { /* unreadable draft — ignore */ }
+  return null;
+};
+const norm = (v) => String(v ?? '').trim().toLowerCase();
+
+// mode 'purchase' = Manual Entry (supplier invoice); 'opening' = Opening Balance
+// (stock already on the shelf — no invoice details, just a stock date).
+const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm, onSwitchMode }) => {
+  const isOpening = mode === 'opening';
+  const draftKey = `inventory_grid_draft_${mode}_${JSON.parse(localStorage.getItem('currentUser') || '{}').email || ''}`;
+  const [draft] = useState(() => loadDraft(draftKey));
+  const [rows, setRows] = useState(() => {
+    if (!draft) return Array.from({ length: 10 }, () => emptyRow());
+    const restored = draft.rows.map(r => ({ ...r, id: ++lastRowId }));
+    while (restored.length < 10) restored.push(emptyRow(draft.header?.stock_date || today()));
+    return restored;
+  });
+  const [header, setHeader] = useState(() => ({ ...emptyPurchaseHeader(today()), ...(draft?.header || {}) }));
+  const [draftNotice, setDraftNotice] = useState(draft?.savedAt || null); // "restored from <time>" banner
+  const [lastAutosave, setLastAutosave] = useState(null);
+  const [editing, setEditing] = useState(null); // the saved entry being edited (replaced on Save)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [errorIds, setErrorIds] = useState(new Set());
@@ -47,6 +73,59 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
     .catch(err => console.error('Error loading inventory for autocomplete:', err));
 
   useEffect(() => { loadInventory(); }, []);
+
+  // Autosave the draft every two minutes (not while editing a saved entry — the
+  // original stays untouched until Save).
+  const latest = useRef({});
+  latest.current = { rows, header, editing };
+  const lastDraftJson = useRef('');
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const { rows: r, header: h, editing: e } = latest.current;
+      if (e || !r.some(x => !isBlank(x))) return;
+      const body = JSON.stringify({ rows: r, header: h });
+      if (body === lastDraftJson.current) return;
+      try {
+        const savedAt = new Date().toISOString();
+        localStorage.setItem(draftKey, JSON.stringify({ rows: r, header: h, savedAt }));
+        lastDraftJson.current = body;
+        setLastAutosave(new Date(savedAt));
+      } catch (err) {
+        console.error('Draft autosave failed:', err);
+      }
+    }, DRAFT_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [draftKey]);
+
+  const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
+  const discardDraft = () => {
+    clearDraft();
+    lastDraftJson.current = '';
+    setDraftNotice(null);
+    setLastAutosave(null);
+    setRows(Array.from({ length: 10 }, () => emptyRow()));
+    setHeader(emptyPurchaseHeader(today()));
+  };
+
+  // Loads a saved entry back into the grid. Saving replaces the original: its
+  // stock is taken back out first, then the edited rows are added.
+  const startEdit = (bill) => {
+    setShowBills(false);
+    setError(''); setErrorIds(new Set()); setDraftNotice(null);
+    const base = bill.header?.stock_date || today();
+    const loaded = bill.items.map(it => ({
+      ...emptyRow(base),
+      ...Object.fromEntries(COLUMNS.map(c => [c.key, it[c.key] ?? ''])),
+    }));
+    setRows([...loaded, ...Array.from({ length: 3 }, () => emptyRow(base))]);
+    setHeader({ ...emptyPurchaseHeader(base), ...bill.header });
+    setEditing(bill);
+  };
+  const cancelEdit = () => {
+    setEditing(null); setError(''); setErrorIds(new Set());
+    setRows(Array.from({ length: 10 }, () => emptyRow()));
+    setHeader(emptyPurchaseHeader(today()));
+  };
 
   // A deleted invoice may have removed medicines that rows here still point to.
   const handleBillDeleted = () => {
@@ -91,7 +170,15 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
     focusCell(rowIdx, 2); // Batch Code — name and code are already filled
   };
 
-  const setCell = (id, key, value) => setRows(prev => prev.map(r => r.id === id ? { ...r, [key]: value } : r));
+  // While Item Code is empty or still a copy of the name, it follows the name as
+  // it is typed; once someone types a different code (or picks an existing item)
+  // it is left alone.
+  const setCell = (id, key, value) => setRows(prev => prev.map(r => {
+    if (r.id !== id) return r;
+    const next = { ...r, [key]: value };
+    if (key === 'item_name' && (!r.item_code.trim() || norm(r.item_code) === norm(r.item_name))) next.item_code = value;
+    return next;
+  }));
   const addRows = (n = 5) => setRows(prev => [...prev, ...Array.from({ length: n }, () => emptyRow(header.stock_date || today()))]);
 
   // Stock Date drives the Entry Date column; a row's date can still be changed afterwards.
@@ -148,7 +235,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
   };
 
   const handleSave = async () => {
-    const filled = rows.filter(r => !isBlank(r));
+    let filled = rows.filter(r => !isBlank(r));
     if (filled.length === 0) { setError('Enter at least one medicine.'); return; }
 
     const bad = new Set();
@@ -161,9 +248,33 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       return;
     }
 
+    let replaced = false;
     try {
       setSaving(true);
       setError('');
+      if (editing) {
+        const plan = await checkBillDeletion(editing);
+        if (plan.blockers.length) {
+          setError(`The original entry can't be replaced, so nothing was changed:\n${plan.blockers.join('\n')}`);
+          return;
+        }
+        await deleteBill(editing, plan);
+        replaced = true;
+        stockChanged.current = true;
+        setEditing(null);
+        // Match each row to the medicine it belongs to now (the original's stock is out).
+        const fresh = (await getDocs(collection(db, 'inventory'))).docs.map(d => ({ ...d.data(), _id: d.id }));
+        const found = {};
+        filled = filled.map(r => {
+          if (r.existing_id && fresh.some(i => i._id === r.existing_id)) return r;
+          const m = fresh.find(i => norm(i.item_name) === norm(r.item_name) || norm(i.item_code) === norm(r.item_code));
+          if (!m) return { ...r, existing_id: '' };
+          found[r.id] = m._id;
+          return { ...r, existing_id: m._id };
+        });
+        setRows(prev => prev.map(r => (found[r.id] ? { ...r, existing_id: found[r.id] } : r)));
+        loadInventory();
+      }
       const user = JSON.parse(localStorage.getItem('currentUser') || '{}').email;
       const now = new Date().toISOString();
       // Each batch notes the invoice and line that added it, so deleting the
@@ -171,7 +282,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       const billRef = doc(collection(db, 'purchase_bills'));
       const billLink = (r) => ({ purchase_bill_id: billRef.id, purchase_bill_line: filled.indexOf(r) });
       // Purchase bill details from the ribbon, recorded on every batch saved here.
-      const purchaseInfo = [header.party, header.invoice_no, header.ref_no].some(v => v.trim()) ? {
+      const purchaseInfo = isOpening ? { opening_balance: true } : [header.party, header.invoice_no, header.ref_no].some(v => v.trim()) ? {
         vendor_name: header.party.trim(),
         // Ref. No is the supplier's bill number; Invoice No is the fallback.
         vendor_invoice_number: header.ref_no.trim() || header.invoice_no.trim(),
@@ -283,8 +394,9 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
       let recordWarning = '';
       try {
         await setDoc(billRef, {
-          header: { ...header },
-          supply_type: supplyType(header),
+          kind: isOpening ? 'opening_balance' : 'purchase',
+          header: isOpening ? { stock_date: header.stock_date, invoice_date: header.stock_date } : { ...header },
+          supply_type: isOpening ? '' : supplyType(header),
           items: filled.map(r => ({
             ...Object.fromEntries(COLUMNS.map(c => [c.key, r[c.key]])),
             item_code: r.item_code.trim().toUpperCase(),
@@ -297,12 +409,13 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
         console.error('Saving the invoice record failed:', err);
         recordWarning = '\n\nThe stock was saved, but the invoice record was not, so it will not appear in Find Invoice. Do not enter these medicines again.';
       }
-      alert(`✅ ${newRows.length} new medicine${newRows.length === 1 ? '' : 's'} added, ${topped} existing item${topped === 1 ? '' : 's'} restocked.${recordWarning}`);
+      if (!editing) clearDraft();
+      alert(`✅ ${isOpening ? 'Opening balance saved: ' : ''}${newRows.length} new medicine${newRows.length === 1 ? '' : 's'} added, ${topped} existing item${topped === 1 ? '' : 's'} restocked.${recordWarning}`);
       onSuccess?.();
       onClose?.();
     } catch (err) {
       console.error('Manual entry save failed:', err);
-      setError('Failed to save: ' + err.message);
+      setError('Failed to save: ' + err.message + (replaced ? '\n\nThe original entry was already replaced. Your rows are still here — fix the problem and press Save again.' : ''));
     } finally {
       setSaving(false);
     }
@@ -327,18 +440,44 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
 
         <div className="flex gap-1 px-6 pt-3 border-b border-gray-200">
           <button onClick={onSwitchToForm} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent">Single Entry Form</button>
-          <button className="px-4 py-2 text-sm font-medium text-blue-700 border-b-2 border-blue-600">Manual Entry</button>
+          <button onClick={isOpening ? () => onSwitchMode?.('purchase') : undefined} className={`px-4 py-2 text-sm font-medium border-b-2 ${isOpening ? 'text-gray-500 hover:text-gray-700 border-transparent' : 'text-blue-700 border-blue-600'}`}>Manual Entry</button>
+          <button onClick={!isOpening ? () => onSwitchMode?.('opening') : undefined} className={`px-4 py-2 text-sm font-medium border-b-2 ${!isOpening ? 'text-gray-500 hover:text-gray-700 border-transparent' : 'text-blue-700 border-blue-600'}`}>Opening Balance</button>
           <button onClick={() => { setSugg(null); setShowBills(true); }} className="ml-auto mb-2 flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-700 border border-blue-600 rounded-lg hover:bg-blue-50">
-            <Search className="w-4 h-4" /> Find Invoice
+            <Search className="w-4 h-4" /> {isOpening ? 'Find Opening Balance' : 'Find Invoice'}
           </button>
         </div>
 
-        <PurchaseRibbon value={header} onChange={changeHeader} />
+        {isOpening ? (
+          <div className="mx-6 mt-3 p-3 bg-gray-100 border border-gray-300 rounded-lg flex items-center gap-3 flex-shrink-0">
+            <label className="text-sm font-medium text-gray-700" htmlFor="opening-stock-date">Opening balance as on</label>
+            <input id="opening-stock-date" type="date" value={header.stock_date} onChange={e => changeHeader({ ...header, stock_date: e.target.value })} className="h-8 px-2 text-sm bg-white border border-gray-300 rounded focus:border-blue-500 focus:outline-none" />
+            <span className="text-sm text-gray-500">No invoice details needed — enter the medicines already in stock.</span>
+          </div>
+        ) : (
+          <PurchaseRibbon value={header} onChange={changeHeader} />
+        )}
+
+        {editing && (
+          <div className="mx-6 mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center gap-3">
+            <Pencil className="w-5 h-5 text-blue-600 flex-shrink-0" />
+            <p className="text-blue-900 text-sm flex-1">
+              Editing {isOpening ? `the opening balance of ${editing.header?.stock_date || ''}` : `invoice ${editing.header?.invoice_no || editing.header?.ref_no || '(no number)'}`}. Saving replaces the original and adjusts stock to match; nothing changes until you Save.
+            </p>
+            <button onClick={cancelEdit} className="px-3 py-1 text-sm border border-blue-300 rounded hover:bg-blue-100">Cancel edit</button>
+          </div>
+        )}
+
+        {draftNotice && !editing && (
+          <div className="mx-6 mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-3">
+            <p className="text-amber-900 text-sm flex-1">Restored your unsaved entry from {new Date(draftNotice).toLocaleString('en-IN')}. Nothing has been added to inventory yet.</p>
+            <button onClick={discardDraft} className="px-3 py-1 text-sm border border-amber-300 rounded hover:bg-amber-100">Discard draft</button>
+          </div>
+        )}
 
         {error && (
           <div className="mx-6 mt-3 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-3">
             <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0" />
-            <p className="text-red-800 text-sm">{error}</p>
+            <p className="text-red-800 text-sm whitespace-pre-line">{error}</p>
           </div>
         )}
 
@@ -399,7 +538,7 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
           </button>
         </div>
 
-        {showBills && <PurchaseBillViewer onClose={() => setShowBills(false)} onDeleted={handleBillDeleted} />}
+        {showBills && <PurchaseBillViewer kind={isOpening ? 'opening_balance' : 'purchase'} onClose={() => setShowBills(false)} onDeleted={handleBillDeleted} onEdit={startEdit} />}
 
         {sugg && (
           <ul
@@ -420,11 +559,11 @@ const ManualEntryGrid = ({ onClose, onSuccess, onSwitchToForm }) => {
         )}
 
         <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
-          <span className="text-sm text-gray-600">{filledCount} medicine{filledCount === 1 ? '' : 's'} entered · Blank rows are ignored · Green rows add stock to an existing item</span>
+          <span className="text-sm text-gray-600">{filledCount} medicine{filledCount === 1 ? '' : 's'} entered · Blank rows are ignored · Green rows add stock to an existing item{lastAutosave ? ` · Draft autosaved ${lastAutosave.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ' · Autosaves every 2 minutes'}</span>
           <div className="flex gap-3">
             <button onClick={close} className="px-5 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50">Cancel</button>
             <button onClick={handleSave} disabled={saving || filledCount === 0} className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
-              <Save className="w-4 h-4" /> {saving ? 'Saving...' : `Save ${filledCount || ''} to Inventory`}
+              <Save className="w-4 h-4" /> {saving ? 'Saving...' : editing ? 'Save changes' : `Save ${filledCount || ''} to Inventory`}
             </button>
           </div>
         </div>
