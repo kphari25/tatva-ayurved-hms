@@ -20,6 +20,18 @@ export const hasPack = (item) => Number(item?.pack_size) > 0;
 export const totalMl = (item) =>
   (Number(item?.stock_quantity) || 0) * (Number(item?.pack_size) || 0) + (Number(item?.open_balance) || 0);
 
+// Internal value of ml used, for the clinic's own figures only — never billed or printed.
+//   selling price per ml = MRP / bottle size;  cost per ml = purchase price / bottle size.
+// MRP and purchase price are per sealed bottle. Returns 0 when there is no pack size.
+const perMl = (price, item) => (hasPack(item) ? (Number(price) || 0) / Number(item.pack_size) : 0);
+export const sellPerMl = (item) => perMl(item?.mrp, item);
+export const costPerMl = (item) => perMl(item?.purchase_price ?? item?.purchase_rate, item);
+const round2 = (n) => Math.round(n * 100) / 100;
+export const mlValue = (item, ml) => ({
+  sell: round2(sellPerMl(item) * (Number(ml) || 0)),
+  cost: round2(costPerMl(item) * (Number(ml) || 0)),
+});
+
 // "3 sealed + 25 ml open"
 export const liquidStockLabel = (item) => {
   const unit = item.pack_unit || 'ml';
@@ -119,6 +131,10 @@ const applyUsage = async (usageId, row, meta) => {
       pack_size: Number(inv.pack_size),
       unit: inv.pack_unit || 'ml',
       ml: Number(row.ml_used),
+      sell_per_ml: round2(sellPerMl(inv) * 10000) / 10000,
+      cost_per_ml: round2(costPerMl(inv) * 10000) / 10000,
+      value_at_mrp: mlValue(inv, row.ml_used).sell,
+      value_at_cost: mlValue(inv, row.ml_used).cost,
       batches_used: batchesUsed,
       shortage,
       ...meta,

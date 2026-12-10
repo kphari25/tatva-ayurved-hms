@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { hasPack, liquidStockLabel } from '../lib/liquidUsage';
+import { hasPack, liquidStockLabel, mlValue, sellPerMl } from '../lib/liquidUsage';
 
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
@@ -302,7 +302,19 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
                             placeholder={`of ${row.pack_size}`}
                             className="w-full px-2 py-1.5 border border-amber-300 bg-amber-50 rounded text-sm focus:ring-2 focus:ring-amber-500 outline-none"
                           />
-                          {(() => { const inv = inventory.find(m => m.id === row.inventory_id); return inv ? <span className="block text-[11px] text-gray-500 mt-0.5">{liquidStockLabel(inv)}</span> : null; })()}
+                          {(() => {
+                            const inv = inventory.find(m => m.id === row.inventory_id);
+                            if (!inv) return null;
+                            const v = mlValue(inv, row.ml_used);
+                            return (
+                              <>
+                                <span className="block text-[11px] text-gray-500 mt-0.5">{liquidStockLabel(inv)}</span>
+                                <span className="block text-[11px] text-amber-700" title="Internal only — not billed or printed">
+                                  ₹{sellPerMl(inv).toFixed(4)}/ml{Number(row.ml_used) > 0 ? ` · ${row.ml_used} ml ≈ ₹${v.sell.toFixed(2)} (cost ₹${v.cost.toFixed(2)})` : ''}
+                                </span>
+                              </>
+                            );
+                          })()}
                         </>
                       ) : null}
                     </td>
