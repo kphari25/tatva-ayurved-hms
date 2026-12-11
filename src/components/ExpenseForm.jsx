@@ -3,9 +3,10 @@ import { Camera, Upload, CheckCircle, AlertCircle, Loader2 } from 'lucide-react'
 import { collection, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
-  EXPENSE_CATEGORIES, PAYMENT_MODES, getCurrentUser,
+  EXPENSE_CATEGORIES, PAYMENT_MODES, EXPENSE_MODES, getCurrentUser,
   diffExpense, expenseSnapshot, scanExpenseDocument, localDateString,
 } from '../lib/expenses';
+import { activePayments } from '../lib/payments';
 
 const today = () => localDateString();
 const emptyForm = () => ({
@@ -96,6 +97,12 @@ const ExpenseForm = ({ expense, onSaved, onCancel }) => {
     }
     if (!formData.date) {
       alert('Please choose a date');
+      return;
+    }
+
+    const paid = activePayments(expense?.payments).reduce((sum, p) => sum + p.amount, 0);
+    if (paid > 0 && (formData.payment_mode !== 'credit' || amount < paid)) {
+      alert(`₹${paid} has already been paid on this bill. Keep the mode as Credit and the amount at least that much.`);
       return;
     }
 
@@ -311,7 +318,7 @@ const ExpenseForm = ({ expense, onSaved, onCancel }) => {
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Payment Mode</label>
           <select value={formData.payment_mode} onChange={(e) => set('payment_mode', e.target.value)} className={inputCls}>
-            {PAYMENT_MODES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            {EXPENSE_MODES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
         </div>
 

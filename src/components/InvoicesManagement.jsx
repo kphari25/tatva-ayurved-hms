@@ -12,6 +12,22 @@ import { buildInvoicePrintHTML } from '../lib/invoicePrint';
 import { invoiceMessage, invoiceTemplate, invoiceCopyTemplate } from '../lib/whatsapp';
 import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
+import MedicineBillsTab from './MedicineBillsTab';
+import AdvancesTab from './AdvancesTab';
+import StatusBadge from './StatusBadge';
+import { PayDialog, CancelDialog } from './MoneyDialogs';
+import { billDue, billPaid, billStatus, formatRupees, isCancelled, live } from '../lib/payments';
+import { canCancelRecords, getCurrentUser } from '../lib/expenses';
+import { cancelBill, receiveBillPayment } from '../lib/billing';
+
+const TABS = [
+  { id: 'invoices', label: 'Patient Invoices' },
+  { id: 'medicine', label: 'Medicine Bills' },
+  { id: 'advances', label: 'Patient Advances' },
+];
+
+// The modes actually used to pay, once payments are tracked on the invoice.
+const modesOf = (invoice) => [...new Set((invoice.payments || []).map(p => p.mode))].join(', ') || invoice.payment_mode;
 
 const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
   const [invoices, setInvoices] = useState([]);
@@ -46,6 +62,11 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
   // rendered invoice and a way to jump into printing afterward if wanted.
   const [viewInvoice, setViewInvoice] = useState(null);
   const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
+  const [tab, setTab] = useState('invoices');
+  const [onlyDue, setOnlyDue] = useState(false);
+  const [paying, setPaying] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const canCancel = canCancelRecords(getCurrentUser());
   const [stats, setStats] = useState({
     totalRevenue: 0,
     opRevenue: 0,
@@ -62,7 +83,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
 
   useEffect(() => {
     applyFilters();
-  }, [searchTerm, filterType, filterDate, invoices]);
+  }, [searchTerm, filterType, filterDate, onlyDue, invoices]);
 
   useEffect(() => {
     calculateStats();
@@ -173,6 +194,8 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       );
     }
 
+    if (onlyDue) filtered = filtered.filter(inv => billDue(inv) > 0);
+
     setFilteredInvoices(filtered);
   };
 
@@ -181,12 +204,12 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       totalRevenue: 0,
       opRevenue: 0,
       ipRevenue: 0,
-      totalInvoices: filteredInvoices.length,
+      totalInvoices: live(filteredInvoices).length,
       opCount: 0,
       ipCount: 0
     };
 
-    filteredInvoices.forEach(inv => {
+    live(filteredInvoices).forEach(inv => {
       const amount = parseFloat(inv.total_amount) || 0;
       stats.totalRevenue += amount;
 
@@ -271,7 +294,8 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
   };
 
   const handleExport = () => {
-    const exportData = filteredInvoices.map(inv => ({
+    // Cancelled invoices are left out so the columns add up.
+    const exportData = live(filteredInvoices).map(inv => ({
       'Invoice Date': formatDateOnly(inv.invoice_date),
       'Type': inv.invoice_type,
       'Patient Number': inv.patient_number,
@@ -284,8 +308,10 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       'GST': inv.gst_amount,
       'Discount': inv.discount,
       'Total Amount': inv.total_amount,
-      'Payment Mode': inv.payment_mode,
-      'Status': inv.status
+      'Received': billPaid(inv),
+      'Balance Due': billDue(inv),
+      'Payment Mode': modesOf(inv),
+      'Status': billStatus(inv)
     }));
 
     const ws = XLSX.utils.json_to_sheet(exportData);
@@ -344,6 +370,22 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
         </div>
       </div>
 
+      <div className="flex gap-2 mb-6 border-b border-gray-200">
+        {TABS.map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`px-4 py-2 -mb-px font-medium border-b-2 ${tab === t.id ? 'border-teal-600 text-teal-700' : 'border-transparent text-gray-600 hover:text-gray-900'}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'medicine' && <MedicineBillsTab />}
+      {tab === 'advances' && <AdvancesTab patients={patients} />}
+
+      {tab === 'invoices' && (<>
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
         <StatCard
@@ -470,17 +512,26 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
           </div>
         </div>
 
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <label className="flex items-center gap-2 text-gray-700">
+            <input type="checkbox" checked={onlyDue} onChange={(e) => setOnlyDue(e.target.checked)} className="w-4 h-4 accent-teal-600" />
+            Only invoices with a balance due
+          </label>
+          <span className="text-gray-600">Total due <strong className="text-red-700">{formatRupees(invoices.reduce((s, inv) => s + billDue(inv), 0))}</strong></span>
+        </div>
+
         {/* Filter Summary */}
         <div className="mt-3 pt-3 border-t flex items-center justify-between text-sm">
           <span className="text-gray-600">
             Showing <span className="font-semibold text-gray-900">{filteredInvoices.length}</span> of{' '}
             <span className="font-semibold text-gray-900">{invoices.length}</span> invoices
           </span>
-          {(filterType !== 'all' || filterDate !== 'all' || searchTerm) && (
+          {(filterType !== 'all' || filterDate !== 'all' || onlyDue || searchTerm) && (
             <button
               onClick={() => {
                 setFilterType('all');
                 setFilterDate('all');
+                setOnlyDue(false);
                 setSearchTerm('');
               }}
               className="text-teal-600 hover:text-teal-700 font-medium"
@@ -539,19 +590,27 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                         {invoice.invoice_type === 'OP' ? 'O/P' : 'I/P'}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-900">{invoice.patient_name}</td>
+                    <td className="px-6 py-4 text-sm text-gray-900">
+                      {invoice.patient_name}
+                      {isCancelled(invoice) && <div className="text-xs text-gray-500">Cancelled: {invoice.cancel_reason} ({invoice.cancelled_by})</div>}
+                    </td>
                     <td className="px-6 py-4 text-sm text-gray-700">{invoice.mrd_number || invoice.patient_number}</td>
                     <td className="px-6 py-4 text-sm text-right font-semibold text-gray-900">
-                      ₹{invoice.total_amount.toFixed(2)}
+                      <span className={isCancelled(invoice) ? 'line-through text-gray-400' : ''}>₹{invoice.total_amount.toFixed(2)}</span>
+                      {billDue(invoice) > 0 && <div className="text-xs text-red-700">Due {formatRupees(billDue(invoice))}</div>}
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{invoice.payment_mode}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700">{modesOf(invoice)}</td>
                     <td className="px-6 py-4 text-center">
-                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800">
-                        {invoice.status || 'Paid'}
-                      </span>
+                      <StatusBadge status={billStatus(invoice)} />
                     </td>
                     <td className="px-6 py-4 text-center">
                       <div className="inline-flex items-center gap-2">
+                        {billDue(invoice) > 0 && (
+                          <button onClick={() => setPaying(invoice)} className="inline-flex items-center gap-1 px-3 py-1 bg-amber-600 text-white text-sm rounded hover:bg-amber-700">
+                            <IndianRupee className="w-4 h-4" />
+                            Receive
+                          </button>
+                        )}
                         <button
                           onClick={() => setViewInvoice(invoice)}
                           className="inline-flex items-center gap-1 px-3 py-1 border border-teal-600 text-teal-700 text-sm rounded hover:bg-teal-50"
@@ -560,6 +619,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                           <Eye className="w-4 h-4" />
                           View
                         </button>
+                        {!isCancelled(invoice) && (<>
                         <button
                           onClick={() => handlePrintInvoice(invoice)}
                           className="inline-flex items-center gap-1 px-3 py-1 bg-teal-600 text-white text-sm rounded hover:bg-teal-700"
@@ -576,6 +636,12 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                           <MessageCircle className="w-4 h-4" />
                           WhatsApp
                         </button>
+                        {canCancel && (
+                          <button onClick={() => setCancelling(invoice)} className="px-3 py-1 border border-red-300 text-red-700 text-sm rounded hover:bg-red-50" title="Cancel invoice">
+                            Cancel
+                          </button>
+                        )}
+                        </>)}
                       </div>
                     </td>
                   </tr>
@@ -585,6 +651,27 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
           </div>
         )}
       </div>
+
+      </>)}
+
+      {paying && (
+        <PayDialog
+          title={`Receive payment: ${paying.invoice_number || paying.patient_name}`}
+          summary={`${paying.patient_name} · invoice ${formatRupees(paying.total_amount)}`}
+          due={billDue(paying)}
+          onSave={(payment) => receiveBillPayment('invoices', paying.id, payment)}
+          onClose={(saved) => { setPaying(null); if (saved) loadInvoices(); }}
+        />
+      )}
+      {cancelling && (
+        <CancelDialog
+          title={`Cancel invoice ${cancelling.invoice_number || ''}`}
+          summary={`${cancelling.patient_name} · ${formatRupees(cancelling.total_amount)}`}
+          refund={(cancelling.payments ? cancelling.payments.filter(p => p.mode !== 'Advance').reduce((s, p) => s + p.amount, 0) : billPaid(cancelling))}
+          onSave={(details) => cancelBill('invoices', cancelling.id, details)}
+          onClose={(saved) => { setCancelling(null); if (saved) loadInvoices(); }}
+        />
+      )}
 
       {/* Patient Selection Modal for New Invoice */}
       {showInvoiceModal && !selectedPatient && (
@@ -755,7 +842,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                     </button>
                   ))}
                 </div>
-                {printPreviewInvoice?.treatment_items?.length > 0 && (
+                {printPreviewInvoice?.charge_layout !== 'summary' && printPreviewInvoice?.treatment_items?.length > 0 && (
                   <div className="flex items-center bg-gray-100 rounded-lg p-0.5 text-xs font-medium" title="How treatments are listed on the printed invoice">
                     {[
                       { value: 'itemized', label: 'Itemized' },
@@ -808,6 +895,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
               </div>
               <div className="flex items-center gap-2">
                 <button
+                  disabled={isCancelled(viewInvoice)}
                   onClick={() => { const inv = viewInvoice; setViewInvoice(null); handlePrintInvoice(inv); }}
                   className="flex items-center gap-2 px-4 py-2 bg-white text-teal-700 rounded-lg hover:bg-teal-50 text-sm font-medium"
                 >
@@ -815,7 +903,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                 </button>
                 <button
                   onClick={() => handleWhatsAppInvoice(viewInvoice)}
-                  disabled={!viewInvoice.patient_phone}
+                  disabled={!viewInvoice.patient_phone || isCancelled(viewInvoice)}
                   className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium disabled:opacity-50"
                 >
                   <MessageCircle className="w-4 h-4" /> WhatsApp

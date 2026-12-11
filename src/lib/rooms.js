@@ -21,6 +21,13 @@ export const ROOMS = [
   { number: '25', floor: 'First Floor', types: ['A/C', 'Non-A/C'] },
 ];
 
+// Therapy rooms are booked by the hour on an appointment (`therapy_room`), not
+// stayed in, so they are kept out of ROOMS (admissions and room billing).
+export const THERAPY_ROOMS = [
+  { name: 'Therapy Room 1', floor: 'Ground Floor' },
+  { name: 'Therapy Room 2', floor: 'Ground Floor' },
+];
+
 export const getRoomInfo = (roomNumber) => ROOMS.find(r => r.number === String(roomNumber || ''));
 
 // Flat (room, type) combinations for booking dropdowns — one selectable

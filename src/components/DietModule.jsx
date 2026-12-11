@@ -1,7 +1,40 @@
-import React, { useState, useEffect } from 'react';
-import { Utensils, Plus, Search, Edit, Trash2, Save, X } from 'lucide-react';
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where } from 'firebase/firestore';
+import React, { useState, useEffect, useRef } from 'react';
+import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle } from 'lucide-react';
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays } from '../lib/dietPlan';
+import { toWhatsAppNumber, dietPlanTemplate, dietPlanPdfEnabled } from '../lib/whatsapp';
+import { buildDietPlanPdfBase64, dietPlanPdfFilename } from '../lib/invoicePdf';
+import WhatsAppSendDialog from './WhatsAppSendDialog';
+import { previewIframeStyle } from '../lib/printPreviewSize';
+
+const MAX_DAYS = 60;
+const MEAL_HINTS = {
+  breakfast: 'e.g., Oats with fruits, Green tea',
+  mid_morning: 'e.g., Fresh fruits, Nuts',
+  lunch: 'e.g., Rice, Dal, Vegetables, Salad',
+  evening_snack: 'e.g., Tea with biscuits',
+  dinner: 'e.g., Roti, Sabzi, Soup',
+};
+const shortDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+const longDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '');
+
+// A new plan: today, one day. Each day has its own menu (see lib/dietPlan.js).
+const blankForm = () => {
+  const start = isoDate(new Date());
+  return {
+    patient_id: '',
+    patient_name: '',
+    diet_type: 'Regular',
+    allergies: '',
+    restrictions: '',
+    notes: '',
+    calories_target: '',
+    start_date: start,
+    end_date: '',
+    days: resizeDays([], start, 1),
+  };
+};
 
 const DietModule = () => {
   const [patients, setPatients] = useState([]);
@@ -11,23 +44,15 @@ const DietModule = () => {
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
+  const [patientSearch, setPatientSearch] = useState('');
+  const [printPreviewHtml, setPrintPreviewHtml] = useState(null);
+  const printIframeRef = useRef(null);
+  const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
+  const [dayPick, setDayPick] = useState(null); // { plan, action: 'whatsapp' | 'print', mode, from, to } — which days to send or print
 
-  const [formData, setFormData] = useState({
-    patient_id: '',
-    patient_name: '',
-    diet_type: 'Regular',
-    allergies: '',
-    restrictions: '',
-    breakfast: '',
-    mid_morning: '',
-    lunch: '',
-    evening_snack: '',
-    dinner: '',
-    notes: '',
-    calories_target: '',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: ''
-  });
+  const [formData, setFormData] = useState(blankForm);
+  const [activeDay, setActiveDay] = useState(0);
+  const [countText, setCountText] = useState('1'); // Number of Days box; applied on blur / Enter / the − + buttons
 
   useEffect(() => {
     loadData();
@@ -65,11 +90,17 @@ const DietModule = () => {
 
   const handlePatientSelect = (patient) => {
     setSelectedPatient(patient);
+    setPatientSearch('');
     setFormData({
       ...formData,
       patient_id: patient.id,
-      patient_name: `${patient.first_name} ${patient.last_name}`
+      patient_name: patientFullName(patient)
     });
+  };
+
+  const clearPatient = () => {
+    setSelectedPatient(null);
+    setFormData({ ...formData, patient_id: '', patient_name: '' });
   };
 
   const handleSubmit = async (e) => {
@@ -81,8 +112,13 @@ const DietModule = () => {
     }
 
     try {
+      const first = formData.days[0] || emptyDay();
       const dietData = {
         ...formData,
+        // Day 1's meals are also kept on the plan itself for anything that still reads the old layout.
+        ...Object.fromEntries(MEALS.map(([key]) => [key, first[key] || ''])),
+        num_days: formData.days.length,
+        end_date: formData.days[formData.days.length - 1]?.date || '',
         created_at: new Date().toISOString(),
         created_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email
       };
@@ -106,11 +142,50 @@ const DietModule = () => {
     }
   };
 
-  const handleEdit = (plan) => {
+  // dayIndex lets a day chip on a card open the editor straight on that day.
+  const handleEdit = (plan, dayIndex = 0) => {
+    const { id, ...rest } = plan;
+    const days = dietPlanDays(plan).map(d => ({ ...emptyDay(d.date), ...d }));
     setEditingPlan(plan);
-    setFormData(plan);
+    setFormData({ ...blankForm(), ...rest, start_date: plan.start_date || days[0].date || isoDate(new Date()), days });
+    setCountText(String(days.length));
+    setActiveDay(Math.min(dayIndex, days.length - 1));
     setSelectedPatient(patients.find(p => p.id === plan.patient_id));
     setShowAddForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const setStartDate = (value) => {
+    if (!value) return;
+    setFormData(f => ({ ...f, start_date: value, days: resizeDays(f.days, value, f.days.length) }));
+  };
+
+  // Cuts or extends the plan to this many days, keeping the menus already entered.
+  const applyDayCount = (n) => {
+    const count = Math.max(1, Math.min(MAX_DAYS, Number.isFinite(n) ? n : formData.days.length));
+    setCountText(String(count));
+    if (count === formData.days.length) return;
+    if (count < formData.days.length && formData.days.slice(count).some(dayHasContent)
+      && !window.confirm(`Days ${count + 1} to ${formData.days.length} have menus entered. Remove them?`)) {
+      setCountText(String(formData.days.length));
+      return;
+    }
+    setFormData(f => ({ ...f, days: resizeDays(f.days, f.start_date, count) }));
+    setActiveDay(a => Math.min(a, count - 1));
+  };
+
+  const setDayField = (key, value) =>
+    setFormData(f => ({ ...f, days: f.days.map((d, i) => (i === activeDay ? { ...d, [key]: value } : d)) }));
+
+  const copyFromPreviousDay = () => {
+    if (activeDay === 0) return;
+    setFormData(f => ({ ...f, days: f.days.map((d, i) => (i === activeDay ? { ...f.days[activeDay - 1], date: d.date } : d)) }));
+  };
+
+  const copyToLaterDays = () => {
+    const later = formData.days.slice(activeDay + 1);
+    if (later.some(dayHasContent) && !window.confirm('Replace the menus of all later days with this day?')) return;
+    setFormData(f => ({ ...f, days: f.days.map((d, i) => (i > activeDay ? { ...f.days[activeDay], date: d.date } : d)) }));
   };
 
   const handleDelete = async (id) => {
@@ -129,23 +204,11 @@ const DietModule = () => {
   };
 
   const resetForm = () => {
-    setFormData({
-      patient_id: '',
-      patient_name: '',
-      diet_type: 'Regular',
-      allergies: '',
-      restrictions: '',
-      breakfast: '',
-      mid_morning: '',
-      lunch: '',
-      evening_snack: '',
-      dinner: '',
-      notes: '',
-      calories_target: '',
-      start_date: new Date().toISOString().split('T')[0],
-      end_date: ''
-    });
+    setFormData(blankForm());
+    setCountText('1');
+    setActiveDay(0);
     setSelectedPatient(null);
+    setPatientSearch('');
     setEditingPlan(null);
     setShowAddForm(false);
   };
@@ -159,6 +222,61 @@ const DietModule = () => {
       plan.diet_type?.toLowerCase().includes(term)
     );
   };
+
+  // The number is read from the patient's record (Patient Portal), not stored
+  // on the plan, so a corrected number applies to older plans too.
+  const patientFor = (plan) => patients.find(p => p.id === plan.patient_id);
+
+  // A plan of several days asks which days first (all, one day, or a range).
+  const askDays = (plan, action) => {
+    const n = dietPlanDays(plan).length;
+    if (n <= 1) { runAction(plan, action); return; }
+    const todayIdx = dayIndexOn(dietPlanDays(plan), isoDate(new Date()));
+    setDayPick({ plan, action, mode: 'all', from: (todayIdx ?? 0) + 1, to: n });
+  };
+
+  const runAction = (plan, action) => {
+    if (action === 'print') setPrintPreviewHtml(buildDietPlanHTML(plan, patientFor(plan)));
+    else handleWhatsApp(plan);
+  };
+
+  const confirmDays = () => {
+    const { plan, action, mode, from, to } = dayPick;
+    const n = dietPlanDays(plan).length;
+    const a = mode === 'all' ? 1 : from;
+    const b = mode === 'all' ? n : mode === 'one' ? from : Math.max(from, to);
+    setDayPick(null);
+    runAction(selectDays(plan, a, b), action);
+  };
+
+  const handleWhatsApp = (plan) => {
+    const phone = patientFor(plan)?.phone;
+    if (!toWhatsAppNumber(phone)) {
+      alert(`No valid phone number for ${plan.patient_name}. Add it in Patient Portal and try again.`);
+      return;
+    }
+    setWaDialog({
+      phone,
+      chatMessage: dietPlanMessage(plan),
+      invoiceCopy: {
+        enabled: dietPlanPdfEnabled,
+        required: true,
+        template: dietPlanTemplate(plan.patient_name, dietPlanDays(plan)[0]?.date || plan.start_date),
+        buildPdf: () => buildDietPlanPdfBase64(plan, patientFor(plan)),
+        filename: dietPlanPdfFilename(plan),
+      },
+    });
+  };
+
+  const handlePrintFromPreview = () => {
+    const win = printIframeRef.current?.contentWindow;
+    if (!win) return;
+    win.focus();
+    win.print();
+  };
+
+  const ipPatients = patients.filter(isAdmittedIP);
+  const matchingPatients = searchPatients(ipPatients, patientSearch);
 
   return (
     <div className="p-6 bg-gray-50 min-h-screen">
@@ -192,61 +310,58 @@ const DietModule = () => {
           <form onSubmit={handleSubmit}>
             {/* Patient Selection */}
             <div className="mb-6">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Select Patient</label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search patient..."
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
-                  onChange={(e) => {
-                    const term = e.target.value.toLowerCase();
-                    // Simple patient search display
-                  }}
-                />
-              </div>
-              
-              {selectedPatient && (
-                <div className="mt-2 p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
+              <label className="block text-sm font-medium text-gray-700 mb-2">Select In-Patient</label>
+
+              {selectedPatient ? (
+                <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
                   <div>
-                    <p className="font-medium text-gray-900">
-                      {selectedPatient.first_name} {selectedPatient.last_name}
-                    </p>
+                    <p className="font-medium text-gray-900">{patientFullName(selectedPatient)}</p>
                     <p className="text-sm text-gray-600">
-                      {selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender}
+                      {selectedPatient.ip_number || selectedPatient.mrd_number || selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender} • {selectedPatient.phone || 'No phone'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPatient(null)}
-                    className="text-red-600 hover:text-red-700"
-                  >
+                  <button type="button" onClick={clearPatient} title="Change patient" className="text-red-600 hover:text-red-700">
                     <X className="w-5 h-5" />
                   </button>
                 </div>
-              )}
-
-              {!selectedPatient && (
-                <div className="mt-2 max-h-40 overflow-y-auto border border-gray-200 rounded-lg">
-                  {patients.slice(0, 5).map(patient => (
-                    <button
-                      key={patient.id}
-                      type="button"
-                      onClick={() => handlePatientSelect(patient)}
-                      className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
-                    >
-                      <p className="font-medium text-gray-900">
-                        {patient.first_name} {patient.last_name}
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                    <input
+                      type="text"
+                      value={patientSearch}
+                      onChange={(e) => setPatientSearch(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                      placeholder="Search admitted in-patients by name or IP number..."
+                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="mt-2 max-h-52 overflow-y-auto border border-gray-200 rounded-lg">
+                    {matchingPatients.length === 0 ? (
+                      <p className="p-3 text-sm text-gray-500">
+                        {loading ? 'Loading patients...' : ipPatients.length === 0 ? 'No in-patients are admitted right now.' : 'No admitted in-patient matches that search.'}
                       </p>
-                      <p className="text-sm text-gray-600">{patient.patient_number}</p>
-                    </button>
-                  ))}
-                </div>
+                    ) : matchingPatients.map(patient => (
+                      <button
+                        key={patient.id}
+                        type="button"
+                        onClick={() => handlePatientSelect(patient)}
+                        className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
+                      >
+                        <p className="font-medium text-gray-900">{patientFullName(patient)}</p>
+                        <p className="text-sm text-gray-600">
+                          {[patient.ip_number, patient.mrd_number || patient.patient_number, patient.room_number && `Room ${patient.room_number}`].filter(Boolean).join(' • ')}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
 
             {/* Diet Details */}
-            <div className="grid grid-cols-3 gap-4 mb-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Diet Type</label>
                 <select
@@ -279,10 +394,27 @@ const DietModule = () => {
                 <input
                   type="date"
                   value={formData.start_date}
-                  onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
+                  onChange={(e) => setStartDate(e.target.value)}
                   required
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Number of Days</label>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => applyDayCount(formData.days.length - 1)} disabled={formData.days.length <= 1} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day fewer">−</button>
+                  <input
+                    type="number"
+                    min="1"
+                    max={MAX_DAYS}
+                    value={countText}
+                    onChange={(e) => setCountText(e.target.value)}
+                    onBlur={() => applyDayCount(parseInt(countText, 10))}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyDayCount(parseInt(countText, 10)); } }}
+                    className="w-full min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-center"
+                  />
+                  <button type="button" onClick={() => applyDayCount(formData.days.length + 1)} disabled={formData.days.length >= MAX_DAYS} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day more">+</button>
+                </div>
               </div>
             </div>
 
@@ -309,65 +441,69 @@ const DietModule = () => {
               </div>
             </div>
 
-            {/* Meal Plan */}
+            {/* Day-by-day menu */}
             <div className="mb-4">
               <h3 className="font-medium text-gray-800 mb-3">Daily Meal Plan</h3>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Breakfast</label>
-                  <textarea
-                    value={formData.breakfast}
-                    onChange={(e) => setFormData({ ...formData, breakfast: e.target.value })}
-                    rows="2"
-                    placeholder="e.g., Oats with fruits, Green tea"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Mid-Morning Snack</label>
-                  <textarea
-                    value={formData.mid_morning}
-                    onChange={(e) => setFormData({ ...formData, mid_morning: e.target.value })}
-                    rows="2"
-                    placeholder="e.g., Fresh fruits, Nuts"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Lunch</label>
-                  <textarea
-                    value={formData.lunch}
-                    onChange={(e) => setFormData({ ...formData, lunch: e.target.value })}
-                    rows="2"
-                    placeholder="e.g., Rice, Dal, Vegetables, Salad"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Evening Snack</label>
-                  <textarea
-                    value={formData.evening_snack}
-                    onChange={(e) => setFormData({ ...formData, evening_snack: e.target.value })}
-                    rows="2"
-                    placeholder="e.g., Tea with biscuits"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Dinner</label>
-                  <textarea
-                    value={formData.dinner}
-                    onChange={(e) => setFormData({ ...formData, dinner: e.target.value })}
-                    rows="2"
-                    placeholder="e.g., Roti, Sabzi, Soup"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                </div>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {formData.days.map((d, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setActiveDay(i)}
+                    title={longDate(d.date)}
+                    className={`px-3 py-1.5 rounded-lg border text-sm text-left ${i === activeDay ? 'bg-green-600 border-green-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                  >
+                    <span className="font-medium">Day {i + 1}</span>
+                    <span className={`ml-2 text-xs ${i === activeDay ? 'text-green-100' : 'text-gray-500'}`}>{shortDate(d.date)}</span>
+                    {dayHasContent(d) && <span className={`ml-1.5 inline-block w-1.5 h-1.5 rounded-full align-middle ${i === activeDay ? 'bg-white' : 'bg-green-500'}`} title="Menu entered" />}
+                  </button>
+                ))}
               </div>
+
+              {formData.days[activeDay] && (
+                <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <p className="font-medium text-gray-800">Day {activeDay + 1} of {formData.days.length} · {longDate(formData.days[activeDay].date)}</p>
+                    <div className="flex gap-2">
+                      {activeDay > 0 && (
+                        <button type="button" onClick={copyFromPreviousDay} className="px-3 py-1 text-sm border border-gray-300 bg-white rounded-lg hover:bg-gray-100">Copy previous day</button>
+                      )}
+                      {activeDay < formData.days.length - 1 && (
+                        <button type="button" onClick={copyToLaterDays} className="px-3 py-1 text-sm border border-gray-300 bg-white rounded-lg hover:bg-gray-100">Copy to later days</button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    {MEALS.map(([key, label]) => (
+                      <div key={key}>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+                        <textarea
+                          value={formData.days[activeDay][key] || ''}
+                          onChange={(e) => setDayField(key, e.target.value)}
+                          rows="2"
+                          placeholder={MEAL_HINTS[key]}
+                          className="w-full px-4 py-2 border border-gray-300 rounded-lg bg-white"
+                        />
+                      </div>
+                    ))}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Note for this day (optional)</label>
+                      <input
+                        type="text"
+                        value={formData.days[activeDay].notes || ''}
+                        onChange={(e) => setDayField('notes', e.target.value)}
+                        placeholder="e.g., Skip fried items today"
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+              <p className="mt-2 text-xs text-gray-500">Put one dish per line (or separate with commas) — each shows on its own line in the printed menu.</p>
             </div>
 
             <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Additional Notes</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Additional Notes (shown on every day's menu)</label>
               <textarea
                 value={formData.notes}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
@@ -436,18 +572,37 @@ const DietModule = () => {
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">{plan.patient_name}</h3>
                   <p className="text-sm text-gray-600">
-                    {plan.diet_type} • {plan.calories_target ? `${plan.calories_target} kcal` : 'No target'}
+                    {plan.diet_type} • {plan.calories_target ? `${plan.calories_target} kcal` : 'No target'} • {dietPlanDays(plan).length} day{dietPlanDays(plan).length === 1 ? '' : 's'}
                   </p>
                 </div>
                 <div className="flex gap-2">
                   <button
+                    onClick={() => askDays(plan, 'print')}
+                    title="Print diet plan"
+                    className="p-2 text-gray-600 hover:bg-gray-100 rounded"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!toWhatsAppNumber(patientFor(plan)?.phone)) { handleWhatsApp(plan); return; } // shows the no-number message
+                      askDays(plan, 'whatsapp');
+                    }}
+                    title={patientFor(plan)?.phone ? `Send on WhatsApp to ${patientFor(plan).phone}` : 'No phone number on file'}
+                    className="p-2 text-green-600 hover:bg-green-50 rounded"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                  </button>
+                  <button
                     onClick={() => handleEdit(plan)}
+                    title="Edit diet plan"
                     className="p-2 text-blue-600 hover:bg-blue-50 rounded"
                   >
                     <Edit className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => handleDelete(plan.id)}
+                    title="Delete diet plan"
                     className="p-2 text-red-600 hover:bg-red-50 rounded"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -470,26 +625,43 @@ const DietModule = () => {
                 </div>
               )}
 
-              <div className="space-y-2 text-sm">
-                {plan.breakfast && (
-                  <div>
-                    <span className="font-medium text-gray-700">Breakfast:</span>
-                    <span className="text-gray-600 ml-2">{plan.breakfast}</span>
-                  </div>
-                )}
-                {plan.lunch && (
-                  <div>
-                    <span className="font-medium text-gray-700">Lunch:</span>
-                    <span className="text-gray-600 ml-2">{plan.lunch}</span>
-                  </div>
-                )}
-                {plan.dinner && (
-                  <div>
-                    <span className="font-medium text-gray-700">Dinner:</span>
-                    <span className="text-gray-600 ml-2">{plan.dinner}</span>
-                  </div>
-                )}
-              </div>
+              {(() => {
+                const days = dietPlanDays(plan);
+                const todayIdx = dayIndexOn(days, isoDate(new Date()));
+                const idx = todayIdx ?? 0;
+                const day = days[idx];
+                return (
+                  <>
+                    {days.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5 mb-3">
+                        {days.map((d, i) => (
+                          <button
+                            key={i}
+                            onClick={() => handleEdit(plan, i)}
+                            title={`Edit Day ${i + 1} — ${longDate(d.date)}`}
+                            className={`px-2 py-0.5 text-xs rounded border ${i === todayIdx ? 'bg-green-600 border-green-600 text-white' : dayHasContent(d) ? 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50' : 'bg-white border-dashed border-gray-300 text-gray-400 hover:bg-gray-50'}`}
+                          >
+                            Day {i + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-xs font-medium text-gray-500 mb-2">
+                      {days.length > 1 ? `Day ${idx + 1} of ${days.length} · ` : ''}{shortDate(day.date)}{todayIdx !== null && days.length > 1 ? ' (today)' : ''}
+                    </p>
+                    <div className="space-y-2 text-sm">
+                      {MEALS.filter(([key]) => day[key]?.trim()).map(([key, label]) => (
+                        <div key={key}>
+                          <span className="font-medium text-gray-700">{label}:</span>
+                          <span className="text-gray-600 ml-2 whitespace-pre-line">{day[key]}</span>
+                        </div>
+                      ))}
+                      {!dayHasContent(day) && <p className="text-gray-400">No menu entered for this day.</p>}
+                      {day.notes?.trim() && <p className="text-gray-500 italic">{day.notes}</p>}
+                    </div>
+                  </>
+                );
+              })()}
 
               {plan.notes && (
                 <div className="mt-4 pt-4 border-t text-sm text-gray-600">
@@ -498,12 +670,86 @@ const DietModule = () => {
               )}
 
               <div className="mt-4 text-xs text-gray-500">
-                Start Date: {new Date(plan.start_date).toLocaleDateString()}
+                Start Date: {new Date(plan.start_date).toLocaleDateString()}{dietPlanDays(plan).length > 1 ? ` · ${dietPlanDays(plan).length} days` : ''}
               </div>
             </div>
           ))
         )}
       </div>
+
+      {dayPick && (() => {
+        const n = dietPlanDays(dayPick.plan).length;
+        const dayLabel = (i) => `Day ${i + 1} · ${shortDate(dietPlanDays(dayPick.plan)[i].date)}`;
+        const sel = 'px-3 py-1.5 border border-gray-300 rounded-lg text-sm bg-white';
+        const set = (patch) => setDayPick(p => ({ ...p, ...patch }));
+        return (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[70] p-4">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
+              <div className="flex items-center justify-between px-6 py-4 border-b">
+                <h3 className="text-lg font-bold text-gray-900">{dayPick.action === 'print' ? 'Print' : 'Send'} which days?</h3>
+                <button onClick={() => setDayPick(null)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="p-6 space-y-3 text-sm text-gray-800">
+                <p className="text-gray-600">{dayPick.plan.patient_name} · {n}-day plan</p>
+                <label className="flex items-center gap-2">
+                  <input type="radio" checked={dayPick.mode === 'all'} onChange={() => set({ mode: 'all' })} /> All {n} days
+                </label>
+                <label className="flex items-center gap-2 flex-wrap">
+                  <input type="radio" checked={dayPick.mode === 'one'} onChange={() => set({ mode: 'one' })} /> One day only
+                  <select value={dayPick.from} onChange={(e) => set({ mode: 'one', from: Number(e.target.value) })} className={sel}>
+                    {Array.from({ length: n }, (_, i) => <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 flex-wrap">
+                  <input type="radio" checked={dayPick.mode === 'range'} onChange={() => set({ mode: 'range', to: Math.max(dayPick.from, dayPick.to) })} /> From
+                  <select value={dayPick.from} onChange={(e) => { const f = Number(e.target.value); set({ mode: 'range', from: f, to: Math.max(f, dayPick.to) }); }} className={sel}>
+                    {Array.from({ length: n }, (_, i) => <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                  to
+                  <select value={Math.max(dayPick.from, dayPick.to)} onChange={(e) => set({ mode: 'range', to: Number(e.target.value) })} className={sel}>
+                    {Array.from({ length: n }, (_, i) => i + 1 >= dayPick.from && <option key={i} value={i + 1}>{dayLabel(i)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="flex gap-3 px-6 pb-6">
+                <button onClick={() => setDayPick(null)} className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">Cancel</button>
+                <button onClick={confirmDays} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">Continue</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {waDialog && (
+        <WhatsAppSendDialog
+          heading="Send diet plan on WhatsApp"
+          phone={waDialog.phone}
+          chatMessage={waDialog.chatMessage}
+          invoiceCopy={waDialog.invoiceCopy}
+          onClose={() => setWaDialog(null)}
+        />
+      )}
+
+      {printPreviewHtml && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex flex-col items-center z-50 p-4 overflow-auto">
+          <div className="flex gap-3 mb-3">
+            <button onClick={handlePrintFromPreview} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2">
+              <Printer className="w-4 h-4" /> Print
+            </button>
+            <button onClick={() => setPrintPreviewHtml(null)} className="px-4 py-2 bg-white rounded-lg hover:bg-gray-100 flex items-center gap-2">
+              <X className="w-4 h-4" /> Close
+            </button>
+          </div>
+          <iframe
+            ref={printIframeRef}
+            title="Diet plan print preview"
+            srcDoc={printPreviewHtml}
+            onLoad={(e) => { const d = e.target.contentDocument; if (d) e.target.style.height = `${d.documentElement.scrollHeight}px`; }}
+            style={previewIframeStyle('A4')}
+            className="bg-white shadow-2xl shrink-0 max-w-full"
+          />
+        </div>
+      )}
     </div>
   );
 };

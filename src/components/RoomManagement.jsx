@@ -3,6 +3,7 @@ import { Building2, User, BedDouble, Snowflake, Fan, CheckCircle2, CalendarClock
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { ROOMS, ROOM_RATES, getRoomRate } from '../lib/rooms';
+import TherapyRoomSchedule from './TherapyRoomSchedule';
 import { formatDateOnly, addDaysToDateString, daysSince } from '../lib/formatDate';
 
 // Top-to-bottom, matching the real building — First Floor sits above Ground
@@ -111,13 +112,13 @@ const RoomManagement = () => {
         <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
           <Building2 className="w-7 h-7 text-teal-600" /> Room Management
         </h1>
-        <p className="text-gray-500 text-sm mt-1">IP block floor plan — who's staying where, and for how long.</p>
+        <p className="text-gray-500 text-sm mt-1">Floor plan — who's staying where, and when the therapy rooms are free.</p>
       </div>
 
       <div className="grid grid-cols-4 gap-4">
         <div className="bg-white rounded-xl shadow-md p-5 flex items-center justify-between">
           <div>
-            <p className="text-sm text-gray-500">Total Rooms</p>
+            <p className="text-sm text-gray-500">IP Rooms</p>
             <p className="text-2xl font-bold text-gray-900">{ROOMS.length}</p>
           </div>
           <BedDouble className="w-8 h-8 text-gray-300" />
@@ -257,6 +258,7 @@ const RoomManagement = () => {
                     );
                   })}
                 </div>
+                <TherapyRoomSchedule floor={floor} />
               </div>
             );
           })}

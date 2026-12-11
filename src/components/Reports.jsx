@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { FileBarChart, Users, Package, Calendar, Download, Bed, UserRound, Phone, TrendingUp, TrendingDown, IndianRupee, ShoppingCart, UserPlus, Repeat, Baby, Stethoscope } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
+import { FileBarChart, Users, Package, Calendar, Download, Bed, HandHeart, UserRound, Phone, TrendingUp, TrendingDown, IndianRupee, ShoppingCart, UserPlus, Repeat, Baby, Stethoscope } from 'lucide-react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import * as XLSX from 'xlsx';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -8,6 +8,8 @@ import { loadDoctorsList } from '../lib/doctors';
 import { buildContext, classifyPatients, summarize, ROW_FILTERS, byDoctor } from '../lib/patientReport';
 import ReportPatientList from './ReportPatientList';
 import DailyPatientRegister from './DailyPatientRegister';
+import TherapistReport from './TherapistReport';
+import { live } from '../lib/payments';
 
 const fmt = (n) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -58,7 +60,7 @@ const StatCard = ({ title, value, icon: Icon, color, subtitle, onClick }) => (
 
 const Reports = () => {
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('patients'); // patients | doctors | inventory
+  const [activeTab, setActiveTab] = useState('patients'); // patients | doctors | therapists | inventory
   const [rangeMode, setRangeMode] = useState('last-6');
   const [detail, setDetail] = useState(null); // { title, subtitle, rows } — patient drill-down
   const [customFrom, setCustomFrom] = useState('');
@@ -72,7 +74,7 @@ const Reports = () => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [patientsSnap, leadsSnap, salesSnap, expensesSnap, purchaseEntriesSnap, inventorySnap, apptSnap, opSnap, ipSnap, summarySnap, doctors] = await Promise.all([
+      const [patientsSnap, leadsSnap, salesSnap, expensesSnap, purchaseEntriesSnap, inventorySnap, apptSnap, opSnap, ipSnap, summarySnap, doctors, therapistSnap] = await Promise.all([
         getDocs(collection(db, 'patients')),
         getDocs(collection(db, 'leads')),
         getDocs(collection(db, 'medicine_sales')),
@@ -84,12 +86,14 @@ const Reports = () => {
         getDocs(collection(db, 'ip_case_sheets')),
         getDocs(collection(db, 'discharge_summaries')),
         loadDoctorsList().catch(() => []),
+        getDocs(query(collection(db, 'users'), where('role', '==', 'therapist'))),
       ]);
       setRawData({
+        therapists: therapistSnap.docs.map(d => ({ id: d.id, name: d.data().name || d.data().email || 'Therapist' })),
         patients: patientsSnap.docs.map(d => ({ id: d.id, ...d.data() })),
         leads: leadsSnap.docs.map(d => d.data()),
-        medicineSales: salesSnap.docs.map(d => d.data()),
-        expenses: expensesSnap.docs.map(d => d.data()),
+        medicineSales: live(salesSnap.docs.map(d => d.data())),
+        expenses: live(expensesSnap.docs.map(d => d.data())),
         purchaseEntries: purchaseEntriesSnap.docs.map(d => d.data()),
         // Spread first, id last: some inventory docs carry their own legacy
         // numeric `id` field, which would otherwise clobber the real doc id.
@@ -282,7 +286,7 @@ const Reports = () => {
           <FileBarChart className="w-8 h-8 text-teal-600" />
           <div>
             <h1 className="text-3xl font-bold text-gray-800">Reports</h1>
-            <p className="text-gray-600 text-sm">Patients, doctors and inventory movement</p>
+            <p className="text-gray-600 text-sm">Patients, doctors, therapists and inventory movement</p>
           </div>
         </div>
         <div className={`flex flex-wrap items-center gap-2 ${activeTab === 'register' ? 'hidden' : ''}`}>
@@ -338,6 +342,7 @@ const Reports = () => {
                 { id: 'register', label: 'Daily Register', icon: Calendar },
                 { id: 'patients', label: 'Patient Reports', icon: Users },
                 { id: 'doctors', label: 'Patients by Doctor', icon: Stethoscope },
+                { id: 'therapists', label: 'Therapist Report', icon: HandHeart },
                 { id: 'inventory', label: 'Inventory Reports', icon: Package },
               ].map(tab => {
                 const Icon = tab.icon;
@@ -514,6 +519,14 @@ const Reports = () => {
                 </div>
               </div>
             </div>
+          )}
+
+          {activeTab === 'therapists' && rawData && (
+            <TherapistReport
+              appointments={rawData.reportContext.appointments}
+              therapists={rawData.therapists}
+              range={selectedRange}
+            />
           )}
 
           {activeTab === 'inventory' && (

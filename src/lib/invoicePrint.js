@@ -1,6 +1,8 @@
 import { formatDateOnly } from './formatDate';
 import { fitToPageCss, fitToPageScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
+import { buildChargeLines } from './invoiceCharges';
+import { billPaid } from './payments';
 
 export const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -125,6 +127,18 @@ const buildMedicineRows = (data) => {
   `).join('');
 };
 
+// Current layout: one line per charge with its days and amount, no medicines or
+// GST. Invoices saved before it keep the older layout below, since their totals
+// include medicines and GST.
+const buildSummaryRows = (data) => buildChargeLines(data).map(l => `
+  <tr>
+    <td>${esc(l.label)}${l.alreadyPaid ? ' <span style="font-size:12px;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
+    <td>${l.days ?? '-'}</td>
+    <td>${l.rate !== null ? `₹${l.rate.toFixed(2)}` : '-'}</td>
+    <td>₹${l.amount.toFixed(2)}</td>
+  </tr>
+`).join('');
+
 // letterhead=true skips the logo/contact header (already pre-printed on the
 // hospital's letterhead stock) and pushes page-1 content down to clear that
 // artwork — used when reprinting a saved invoice from Invoices Management.
@@ -220,11 +234,12 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     </div>
     <div class="info-box" style="text-align: right;">
       <h3>Invoice Details:</h3>
-      ${data.invoice_number ? `<p><strong>Invoice No:</strong> ${esc(data.invoice_number)}${data.is_draft ? ' <span style="color:#b91c1c;font-weight:bold;">(DRAFT)</span>' : ''}</p>` : ''}
+      ${data.invoice_number ? `<p><strong>Invoice No:</strong> ${esc(data.invoice_number)}${data.is_draft ? ' <span style="color:#b91c1c;font-weight:bold;">(DRAFT)</span>' : ''}${data.cancelled_at ? ' <span style="color:#b91c1c;font-weight:bold;">(CANCELLED)</span>' : ''}</p>` : ''}
       <p><strong>Date:</strong> ${formatDateOnly(data.invoice_date)}</p>
       <p><strong>Invoice Type:</strong> ${esc(data.invoice_type)}</p>
       ${data.invoice_type === 'IP' && data.admission_date ? `<p><strong>Admission Date:</strong> ${formatDateOnly(data.admission_date)}</p>` : ''}
       ${data.invoice_type === 'IP' && data.discharge_date ? `<p><strong>Discharge Date:</strong> ${formatDateOnly(data.discharge_date)}</p>` : ''}
+      ${data.charge_layout === 'summary' && data.invoice_type === 'IP' && data.days > 0 ? `<p><strong>Total Days:</strong> ${esc(data.days)}</p>` : ''}
       <p><strong>Payment Mode:</strong> ${esc(data.payment_mode)}</p>
     </div>
   </div>
@@ -234,12 +249,13 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     <thead>
       <tr>
         <th>Description</th>
-        <th>Quantity/Days</th>
-        <th>Rate (₹)</th>
+        <th>${data.charge_layout === 'summary' ? 'No. of Days' : 'Quantity/Days'}</th>
+        <th>${data.charge_layout === 'summary' ? 'Rate/Day (₹)' : 'Rate (₹)'}</th>
         <th>Amount (₹)</th>
       </tr>
     </thead>
     <tbody>
+      ${data.charge_layout === 'summary' ? buildSummaryRows(data) : `
       ${data.registration_fee > 0 ? `
         <tr style="background:#f0fdfa;">
           <td><strong>Registration Fee</strong>${data.reg_fee_already_paid ? ' <span style="font-size:12px;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
@@ -331,6 +347,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
           <td>₹${(data.bystander_mess_per_day * data.mess_days).toFixed(2)}</td>
         </tr>
       ` : ''}
+      `}
     </tbody>
   </table>
 
@@ -369,9 +386,19 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
         </tr>
       ` : ''}
       <tr class="grand-total">
-        <td>BALANCE DUE:</td>
+        <td>${Array.isArray(data.payments) ? 'TOTAL' : 'BALANCE DUE'}:</td>
         <td style="text-align: right;">₹${data.total_amount.toFixed(2)}</td>
       </tr>
+      ${Array.isArray(data.payments) ? `
+      <tr>
+        <td>Received:</td>
+        <td style="text-align: right;">₹${billPaid(data).toFixed(2)}</td>
+      </tr>
+      <tr>
+        <td><strong>Balance Due:</strong></td>
+        <td style="text-align: right;"><strong>₹${Math.max(0, data.total_amount - billPaid(data)).toFixed(2)}</strong></td>
+      </tr>
+      ` : ''}
     </table>
   </div>
   <div style="clear: both;"></div>

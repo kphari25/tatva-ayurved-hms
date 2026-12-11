@@ -22,6 +22,7 @@ import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms, getReservedRoomForPatient } from '../lib/roomAvailability';
 import { calculateBMI } from '../lib/bmi';
 import OPImportModal from './OPImportModal';
+import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { loadOPCaseSheet, buildOPImportItems, applyOPImport, compareWithForm } from '../lib/opToIpCaseSheet';
 
 const TAB_SEQUENCE = ['sheet', 'history', 'investigations'];
@@ -1370,6 +1371,10 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
               {/* ── VITALS & DAILY LOG ── */}
               {activeTab === 'vitals' && (
                 <div className="space-y-5">
+                  <TreatmentHistoryButton
+                    patient={patient}
+                    beforeOpen={async () => (await Promise.all([dailyAutosave.flush(), followUpAutosave.flush()])).every(Boolean)}
+                  />
                   <div id="daily-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingDailyId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
                     <EntryFormHeader
                       title={editingDailyId ? `Editing Entry — ${fmtDate(dailyForm.date)}` : 'Add Daily Record'}

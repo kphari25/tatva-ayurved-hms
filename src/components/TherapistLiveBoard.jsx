@@ -3,6 +3,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { durationOf, toMinutes, fmtClock, fmtSpan } from '../lib/appointmentDuration';
+import { actualTimes } from '../lib/sessionTimes';
+import SessionTimeList from './SessionTimeList';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const toDateStr = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -49,23 +51,33 @@ const TherapistLiveBoard = ({ therapists }) => {
 
   const nameById = useMemo(() => Object.fromEntries(therapists.map(t => [t.id, t.name])), [therapists]);
 
-  // Sessions per therapist (cancelled ones don't occupy anyone).
+  // The day's sessions (cancelled ones don't occupy anyone). Once Start / End
+  // are pressed the actual times replace the booked ones; a session still
+  // running past its booked end keeps its therapists busy until now.
+  const sessions = useMemo(() => appointments.flatMap(a => {
+    if (a.status === 'cancelled') return [];
+    const bookedStart = toMinutes(a.time);
+    if (bookedStart === null) return [];
+    const ids = a.therapistIds?.length ? a.therapistIds : (a.therapistId ? [a.therapistId] : []);
+    const bookedEnd = bookedStart + durationOf(a);
+    const actual = actualTimes(a);
+    const running = isToday && actual.start !== null && actual.end === null;
+    const start = actual.start ?? bookedStart;
+    let end = actual.end ?? start + durationOf(a);
+    const overrunning = running && nowMin >= end;
+    if (overrunning) end = nowMin + 1;
+    return [{
+      ...a, ids, start, end, bookedStart, bookedEnd, running, overrunning,
+      finished: actual.end !== null,
+      therapistList: ids.map(id => nameById[id]).filter(Boolean),
+    }];
+  }).sort((x, y) => x.start - y.start), [appointments, nameById, isToday, nowMin]);
+
   const sessionsByTherapist = useMemo(() => {
     const map = {};
-    appointments.forEach(a => {
-      if (a.status === 'cancelled') return;
-      const start = toMinutes(a.time);
-      if (start === null) return;
-      const ids = a.therapistIds?.length ? a.therapistIds : (a.therapistId ? [a.therapistId] : []);
-      const end = start + durationOf(a);
-      const names = ids.map(id => nameById[id]).filter(Boolean);
-      ids.forEach(id => {
-        (map[id] = map[id] || []).push({ ...a, start, end, therapistList: names });
-      });
-    });
-    Object.values(map).forEach(list => list.sort((x, y) => x.start - y.start));
+    sessions.forEach(s => s.ids.forEach(id => { (map[id] = map[id] || []).push(s); }));
     return map;
-  }, [appointments, nameById]);
+  }, [sessions]);
 
   // Timeline window: fitted to the day's sessions (with an hour of margin) so
   // blocks use the full width; falls back to working hours on an empty day.
@@ -87,7 +99,8 @@ const TherapistLiveBoard = ({ therapists }) => {
   for (let h = winStart; h <= winEnd; h += 60) hours.push(h);
 
   const stateOf = (s) => {
-    if (s.status === 'completed') return 'done';
+    if (s.finished || s.status === 'completed') return 'done';
+    if (s.running) return 'current';
     if (s.status === 'in-progress' && nowMin >= s.start) return 'current';
     if (nowMin >= s.end) return 'done';
     if (nowMin >= s.start) return 'current';
@@ -114,7 +127,7 @@ const TherapistLiveBoard = ({ therapists }) => {
       return {
         busy: true,
         tone: 'busy',
-        headline: `Busy until ${fmtClock(freeAt)}`,
+        headline: current.overrunning ? 'Busy (running over)' : `Busy until ${fmtClock(freeAt)}`,
         detail: `With ${current.patient || 'patient'}${after ? ` · next ${fmtClock(after.start)}` : ' · nothing after'}`,
       };
     }
@@ -279,6 +292,8 @@ const TherapistLiveBoard = ({ therapists }) => {
           ))}
         </div>
       </div>
+
+      <SessionTimeList sessions={sessions.filter(s => s.ids.length > 0)} isToday={isToday} isFuture={selected > today} />
 
       <div className="px-6 py-3 bg-gray-50 border-t border-gray-100 flex flex-wrap gap-4 text-xs text-gray-600">
         <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-green-100 border border-green-200" /> Free</span>

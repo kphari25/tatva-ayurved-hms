@@ -10,6 +10,7 @@ import { flattenLines } from '../lib/salesAnalytics';
 import { buildMedicines, suggestReorder, stockRecords, EXPIRY_BUCKETS } from '../lib/inventoryHealth';
 import { canApprovePurchases, createRequestFromReorder } from '../lib/purchasing';
 import PurchaseOrderModal from './PurchaseOrderModal';
+import { live } from '../lib/payments';
 
 const n0 = (v) => (Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 const n2 = (v) => (Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -503,7 +504,7 @@ const ReorderExpiryDashboard = () => {
     );
     const unsubs = [
       watch('inventory', 'inventory', setInventory, d => ({ ...d.data(), id: d.id })),
-      watch('sales', 'medicine_sales', setSales, d => ({ id: d.id, ...d.data() })),
+      watch('sales', 'medicine_sales', list => setSales(live(list)), d => ({ id: d.id, ...d.data() })),
     ];
     return () => unsubs.forEach(u => u());
   }, []);

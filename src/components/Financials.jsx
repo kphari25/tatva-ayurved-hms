@@ -4,6 +4,8 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { getFinancialsStartDate, setFinancialsStartDate } from '../lib/appSettings';
 import { escapeHtml } from '../lib/escapeHtml';
+import { profitLossLines, linesBetween, profitLossTotals, recordsToCheck, dayKey } from '../lib/accounts';
+import RecordsToCheck from './RecordsToCheck';
 
 const fmt = (n) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
@@ -13,8 +15,7 @@ const monthLabel = (year, month) =>
 const emptyTotals = () => ({
   opRevenue: 0,
   ipRevenue: 0,
-  medicineRevenueInvoices: 0,
-  medicineRevenueStandalone: 0,
+  medicineRevenue: 0,
   totalRevenue: 0,
   medicinePurchaseExpense: 0,
   messExpense: 0,
@@ -24,65 +25,23 @@ const emptyTotals = () => ({
   netProfit: 0
 });
 
-const aggregateRange = (data, startDate, endDate) => {
-  const totals = emptyTotals();
-
-  data.invoices.forEach((inv) => {
-    const d = new Date(inv.invoice_date || inv.created_at);
-    if (isNaN(d) || d < startDate || d > endDate) return;
-    const total = parseFloat(inv.total_amount) || 0;
-    if (inv.invoice_type === 'IP') totals.ipRevenue += total;
-    else totals.opRevenue += total;
-    const medAmount = (inv.medicines || []).reduce(
-      (sum, med) => sum + (parseFloat(med.quantity) || 0) * (parseFloat(med.rate) || 0), 0
-    );
-    totals.medicineRevenueInvoices += medAmount;
-  });
-
-  data.medicineSales.forEach((sale) => {
-    const d = new Date(sale.sale_date || sale.created_at);
-    if (isNaN(d) || d < startDate || d > endDate) return;
-    totals.medicineRevenueStandalone += parseFloat(sale.total_amount) || 0;
-  });
-
-  data.expenses.forEach((exp) => {
-    const d = new Date(exp.date || exp.created_at);
-    if (isNaN(d) || d < startDate || d > endDate) return;
-    const category = (exp.category || 'other').toLowerCase();
-    if (category === 'salary' || category === 'salaries') return; // salary comes from hr_payroll
-    const amount = parseFloat(exp.amount) || 0;
-    if (category === 'medicine_purchase') {
-      totals.medicinePurchaseExpense += amount;
-    } else {
-      totals.otherExpenseByCategory[category] = (totals.otherExpenseByCategory[category] || 0) + amount;
-    }
-  });
-
-  data.messExpenses.forEach((exp) => {
-    const d = new Date(exp.date || exp.created_at);
-    if (isNaN(d) || d < startDate || d > endDate) return;
-    totals.messExpense += parseFloat(exp.total_amount) || 0;
-  });
-
-  data.hrPayroll.forEach((p) => {
-    if (!p.month) return;
-    const [y, m] = p.month.split('-').map(Number);
-    const d = new Date(y, (m || 1) - 1, 1);
-    if (isNaN(d) || d < startDate || d > endDate) return;
-    totals.salaryExpense += parseFloat(p.netSalary) || 0;
-  });
-
-  totals.totalRevenue =
-    totals.opRevenue + totals.ipRevenue + totals.medicineRevenueInvoices + totals.medicineRevenueStandalone;
-
-  const otherExpenseTotal = Object.values(totals.otherExpenseByCategory).reduce((s, v) => s + v, 0);
-
-  totals.totalExpenses =
-    totals.medicinePurchaseExpense + totals.messExpense + totals.salaryExpense + otherExpenseTotal;
-
-  totals.netProfit = totals.totalRevenue - totals.totalExpenses;
-
-  return totals;
+// The same calculation as the P&L Statement (lib/accounts.js). "Total
+// Expenses" here includes the medicines purchased.
+const aggregateRange = (lines, startDate, endDate) => {
+  const t = profitLossTotals(linesBetween(lines, dayKey(startDate), dayKey(endDate)));
+  const { mess = 0, salary = 0, ...others } = t.byCategory;
+  return {
+    opRevenue: t.income.op,
+    ipRevenue: t.income.ip,
+    medicineRevenue: t.income.medicine,
+    totalRevenue: t.totalIncome,
+    medicinePurchaseExpense: t.cost,
+    messExpense: mess,
+    salaryExpense: salary,
+    otherExpenseByCategory: others,
+    totalExpenses: t.cost + t.totalExpenses,
+    netProfit: t.netProfit
+  };
 };
 
 const quickRanges = {
@@ -141,36 +100,19 @@ const Financials = ({ isAdmin = false }) => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [invoicesSnap, medicineSalesSnap, expensesSnap, messExpensesSnap, hrPayrollSnap] = await Promise.all([
+      const [invoices, medicineSales, expenses, messExpenses, inventory, payroll] = (await Promise.all([
         getDocs(collection(db, 'invoices')),
         getDocs(collection(db, 'medicine_sales')),
         getDocs(collection(db, 'expenses')),
         getDocs(collection(db, 'mess_expenses')),
+        getDocs(collection(db, 'inventory')),
         getDocs(collection(db, 'hr_payroll'))
-      ]);
+      ])).map((snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id })));
 
-      // Leave out anything dated before the start date (compared as UTC midnight, the
-      // way stored YYYY-MM-DD dates parse). Payroll is per month, so a month counts
-      // if its last day is on or after the start date.
-      const floor = startDate ? new Date(startDate) : null;
-      const onOrAfter = (value) => {
-        if (!floor || isNaN(floor)) return true;
-        const d = new Date(value);
-        return !isNaN(d) && d >= floor;
-      };
-      const payrollOnOrAfter = (p) => {
-        if (!floor || isNaN(floor)) return true;
-        if (!p.month) return false;
-        const [y, m] = p.month.split('-').map(Number);
-        return new Date(Date.UTC(y, m || 1, 0)) >= floor; // last day of that month
-      };
-
+      // Anything dated before the start date is left out of every figure.
       setRawData({
-        invoices: invoicesSnap.docs.map((d) => d.data()).filter((i) => onOrAfter(i.invoice_date || i.created_at)),
-        medicineSales: medicineSalesSnap.docs.map((d) => d.data()).filter((x) => onOrAfter(x.sale_date || x.created_at)),
-        expenses: expensesSnap.docs.map((d) => d.data()).filter((x) => onOrAfter(x.date || x.created_at)),
-        messExpenses: messExpensesSnap.docs.map((d) => d.data()).filter((x) => onOrAfter(x.date || x.created_at)),
-        hrPayroll: hrPayrollSnap.docs.map((d) => d.data()).filter(payrollOnOrAfter)
+        lines: profitLossLines({ invoices, medicineSales, expenses, messExpenses, inventory }, startDate),
+        toCheck: recordsToCheck({ invoices, payroll })
       });
     } catch (error) {
       console.error('Error loading financials data:', error);
@@ -192,28 +134,18 @@ const Financials = ({ isAdmin = false }) => {
 
   const summary = useMemo(() => {
     if (!rawData) return emptyTotals();
-    return aggregateRange(rawData, selectedRange[0], selectedRange[1]);
+    return aggregateRange(rawData.lines, selectedRange[0], selectedRange[1]);
   }, [rawData, selectedRange]);
 
   const monthlyLedger = useMemo(() => {
     if (!rawData) return [];
 
-    const allDates = [
-      ...rawData.invoices.map((i) => new Date(i.invoice_date || i.created_at)),
-      ...rawData.medicineSales.map((s) => new Date(s.sale_date || s.created_at)),
-      ...rawData.expenses.map((e) => new Date(e.date || e.created_at)),
-      ...rawData.messExpenses.map((e) => new Date(e.date || e.created_at)),
-      ...rawData.hrPayroll.map((p) => {
-        if (!p.month) return null;
-        const [y, m] = p.month.split('-').map(Number);
-        return new Date(y, (m || 1) - 1, 1);
-      })
-    ].filter((d) => d && !isNaN(d));
+    const allDates = rawData.lines.map((l) => new Date(l.date + 'T00:00:00'));
 
     const now = new Date();
     let earliest = new Date(now.getFullYear(), now.getMonth() - 11, 1); // fallback: last 12 months
     if (allDates.length > 0) {
-      const minDate = new Date(Math.min(...allDates));
+      const minDate = new Date(allDates.reduce((min, d) => Math.min(min, d), Infinity));
       earliest = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
     }
 
@@ -227,7 +159,7 @@ const Financials = ({ isAdmin = false }) => {
       months.push({
         key: `${year}-${String(month + 1).padStart(2, '0')}`,
         label: monthLabel(year, month),
-        totals: aggregateRange(rawData, monthStart, monthEnd)
+        totals: aggregateRange(rawData.lines, monthStart, monthEnd)
       });
       cursor = new Date(year, month - 1, 1);
     }
@@ -303,8 +235,7 @@ const Financials = ({ isAdmin = false }) => {
         <table>
           <tr><td>OP Revenue</td><td style="text-align:right;">${fmt(summary.opRevenue)}</td></tr>
           <tr><td>IP Revenue</td><td style="text-align:right;">${fmt(summary.ipRevenue)}</td></tr>
-          <tr><td>Medicine Revenue (Invoices)</td><td style="text-align:right;">${fmt(summary.medicineRevenueInvoices)}</td></tr>
-          <tr><td>Medicine Revenue (Counter Sales)</td><td style="text-align:right;">${fmt(summary.medicineRevenueStandalone)}</td></tr>
+          <tr><td>Medicine Sales</td><td style="text-align:right;">${fmt(summary.medicineRevenue)}</td></tr>
           <tr class="grand-total"><td>Total Revenue</td><td style="text-align:right;">${fmt(summary.totalRevenue)}</td></tr>
         </table>
 
@@ -365,8 +296,7 @@ const Financials = ({ isAdmin = false }) => {
   const revenueSplit = [
     { label: 'OP Revenue', value: summary.opRevenue },
     { label: 'IP Revenue', value: summary.ipRevenue },
-    { label: 'Medicine (Invoices)', value: summary.medicineRevenueInvoices },
-    { label: 'Medicine (Counter Sales)', value: summary.medicineRevenueStandalone }
+    { label: 'Medicine Sales', value: summary.medicineRevenue }
   ];
 
   const otherExpenseTotal = Object.values(summary.otherExpenseByCategory).reduce((s, v) => s + v, 0);
@@ -388,7 +318,7 @@ const Financials = ({ isAdmin = false }) => {
           <Calendar className="w-5 h-5 text-blue-600 shrink-0" />
           <span className="flex-1 min-w-[16rem]">
             {startDate
-              ? <>Financials counts invoices, medicine sales, expenses and payroll from <strong>{new Date(startDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</strong> onwards. Earlier entries are not deleted — they are only left out of this page.{new Date(startDate + 'T00:00:00') > new Date() ? ' Nothing will show here until that date.' : ''}</>
+              ? <>Financials counts invoices, medicine sales, purchases and expenses from <strong>{new Date(startDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</strong> onwards. Earlier entries are not deleted — they are only left out of this page.{new Date(startDate + 'T00:00:00') > new Date() ? ' Nothing will show here until that date.' : ''}</>
               : <>Financials is counting <strong>all dates</strong> (no start date set).</>}
           </span>
           {isAdmin ? (
@@ -469,6 +399,8 @@ const Financials = ({ isAdmin = false }) => {
         {selectedRange[0].toLocaleDateString('en-IN')} - {selectedRange[1].toLocaleDateString('en-IN')}
       </p>
 
+      {rawData && <RecordsToCheck {...rawData.toCheck} />}
+
       {/* Summary cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         {summaryCards.map((c) => (
@@ -523,7 +455,7 @@ const Financials = ({ isAdmin = false }) => {
             <tbody>
               {monthlyLedger.map((m) => {
                 const isExpanded = expandedMonth === m.key;
-                const medicineRevenue = m.totals.medicineRevenueInvoices + m.totals.medicineRevenueStandalone;
+                const medicineRevenue = m.totals.medicineRevenue;
                 const otherExp = Object.values(m.totals.otherExpenseByCategory).reduce((s, v) => s + v, 0);
                 return (
                   <React.Fragment key={m.key}>
@@ -554,8 +486,7 @@ const Financials = ({ isAdmin = false }) => {
                               <div className="text-sm space-y-1">
                                 <div className="flex justify-between"><span>OP Revenue</span><span>{fmt(m.totals.opRevenue)}</span></div>
                                 <div className="flex justify-between"><span>IP Revenue</span><span>{fmt(m.totals.ipRevenue)}</span></div>
-                                <div className="flex justify-between"><span>Medicine (Invoices)</span><span>{fmt(m.totals.medicineRevenueInvoices)}</span></div>
-                                <div className="flex justify-between"><span>Medicine (Counter Sales)</span><span>{fmt(m.totals.medicineRevenueStandalone)}</span></div>
+                                <div className="flex justify-between"><span>Medicine Sales</span><span>{fmt(medicineRevenue)}</span></div>
                               </div>
                             </div>
                             <div>

@@ -3,7 +3,9 @@ import { X, Printer, Save, FileText, MessageSquare, MessageCircle, Plus } from '
 import { invoiceMessage, invoiceTemplate, invoiceCopyTemplate } from '../lib/whatsapp';
 import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
-import { collection, addDoc, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
+import { advanceBalance, formatRupees, planNewBill, ADVANCE_MODE } from '../lib/payments';
+import { saveInvoiceWithAdvances } from '../lib/billing';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
 import { sendInvoiceSMS } from '../lib/sms';
@@ -11,10 +13,9 @@ import { ROOMS, ROOM_TYPES, ROOM_RATES, getRoomRate } from '../lib/rooms';
 import { addDaysToDateString, todayLocalDateStr } from '../lib/formatDate';
 import { buildInvoicePrintHTML } from '../lib/invoicePrint';
 import { previewIframeStyle } from '../lib/printPreviewSize';
-import { gstPercentForItem, defaultBatchForItem, splitMrpGst } from '../lib/medicineSalePrint';
+import { buildChargeLines } from '../lib/invoiceCharges';
 
 const DOCTOR_FEE_PER_DAY = 200;
-const NURSE_FEE_PER_DAY = 150;
 
 const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultationFee = 0, offerCheckout = false }) => {
   const isRegistrationInvoice = registrationFee > 0;
@@ -51,31 +52,17 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   // Treatments picked from the price list on the patient's case sheet (OP or IP),
   // auto-synced but editable here — a line can be removed from just this invoice
   // (e.g. it was billed already, or picked in error) without touching the case
-  // sheet/daily progress record it came from. Medicines are billed separately via
-  // Medicine Sale (which itself syncs from the case sheet/daily progress) rather
-  // than appearing on this invoice at all.
+  // sheet/daily progress record it came from. Medicines are billed separately,
+  // via Medicine Sale, and don't appear on this invoice.
   const [priceListItems, setPriceListItems] = useState([]);
-  // Medicines administered per the daily log / visit log — synced the same
-  // way as treatments (below), one entry per occurrence so the printed
-  // invoice's grouping can turn "given on 4 different days" into a real
-  // quantity of 4, same as buildTreatmentRows already does for treatments.
-  const [medicineItems, setMedicineItems] = useState([]);
   // Ad-hoc charges added directly on the invoice, on top of the price-list treatments.
   const [additionalCharges, setAdditionalCharges] = useState([]);
-  // How the printed invoice lists treatments — see buildTreatmentRows in
-  // invoicePrint.js. Itemized by default so the actual treatments billed
-  // (a "Consultation" price-list pick included) are visible on the invoice
-  // instead of hidden inside one lump "Treatments" total.
-  const [treatmentDisplay, setTreatmentDisplay] = useState('itemized');
-
-
   useEffect(() => {
     const patientId = patient?.firebaseId || patient?.id;
     if (!patientId) return;
     const loadTreatmentItems = async () => {
       try {
         const items = [];
-        const medItems = [];
         const caseSheetCollection = invoiceType === 'IP' ? 'ip_case_sheets' : 'op_case_sheets';
         const caseSheetSnap = await getDoc(doc(db, caseSheetCollection, patientId));
         if (caseSheetSnap.exists()) {
@@ -83,10 +70,6 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
           // No visit-specific date on a case sheet pick — falls back to the
           // admission date for IP, or is left undated for OP (prints as '-').
           (cs.treatment_items || []).forEach(it => items.push({ ...it, source: 'Case Sheet', date: cs.admission_date || null }));
-          // Skip blank rows — MedicineTable always keeps one trailing empty
-          // row for typing the next entry, and that empty placeholder gets
-          // saved into medicine_items verbatim along with the real ones.
-          (cs.medicine_items || []).filter(m => m.item_name).forEach(m => medItems.push({ ...m, source: 'Case Sheet', date: cs.admission_date || null }));
         }
 
         // IP treatments are mostly logged day-to-day; OP follow-ups are logged per visit — both should bill too.
@@ -97,32 +80,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
           const data = d.data();
           const rowSource = data.date ? `${sourceLabel} · ${data.date}` : sourceLabel;
           (data.treatment_items || []).forEach(it => items.push({ ...it, source: rowSource, date: data.date || null }));
-          (data.medicine_items || []).filter(m => m.item_name).forEach(m => medItems.push({ ...m, source: rowSource, date: data.date || null }));
         });
 
         setPriceListItems(items);
-
-        // Rate: use the MRP already captured on the medicine entry itself
-        // (what it cost when it was administered) — fall back to the
-        // current inventory price only for entries typed as free text
-        // without picking from the autocomplete, which never got an mrp.
-        // GST isn't captured on the medicine entry at all (MedicineTable
-        // only stores mrp/item_code), so inventory always needs a lookup
-        // for that, even when the rate itself didn't need one.
-        let inventory = [];
-        if (medItems.length > 0) {
-          const invSnap = await getDocs(collection(db, 'inventory'));
-          inventory = invSnap.docs.map(d => ({ ...d.data(), id: d.id }));
-        }
-        setMedicineItems(medItems.map(m => {
-          const matched = inventory.find(inv => m.item_code && inv.item_code === m.item_code)
-            || inventory.find(inv => inv.item_name === m.item_name);
-          let rate = Number(m.mrp) || 0;
-          if (!rate) rate = matched ? Number(matched.MRP ?? matched.mrp) || 0 : 0;
-          return { name: m.item_name, price: rate, source: m.source, date: m.date, gst_percentage: matched ? gstPercentForItem(matched) : null, batch_number: m.batch_number || (matched ? defaultBatchForItem(matched) : '') };
-        }));
       } catch (e) {
-        console.error('Error loading treatment/medicine items:', e);
+        console.error('Error loading treatment items:', e);
       }
     };
     loadTreatmentItems();
@@ -134,18 +96,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   const removeAdditionalCharge = (idx) => setAdditionalCharges(prev => prev.filter((_, i) => i !== idx));
 
   const removeTreatmentItem = (idx) => setPriceListItems(prev => prev.filter((_, i) => i !== idx));
-  const removeMedicineItem = (idx) => setMedicineItems(prev => prev.filter((_, i) => i !== idx));
 
   const priceListTotal = priceListItems.reduce((sum, it) => sum + (Number(it.price) || 0), 0);
-  // Medicine prices come in as MRP (GST-inclusive). Each line is split into the
-  // GST-exclusive price and its GST — price + GST = MRP — exactly like a
-  // Medicine Sale bill. Only medicines carry GST; nothing else on the invoice does.
-  const medicineLines = medicineItems.map(it => ({ ...it, ...splitMrpGst(it.price, it.gst_percentage) }));
-  const medicineItemsTotal = medicineItems.reduce((sum, it) => sum + (Number(it.price) || 0), 0); // MRP total
-  const medicineGstTotal = Math.round(medicineLines.reduce((sum, l) => sum + l.gst, 0) * 100) / 100;
-  const medicineBaseTotal = Math.round((medicineItemsTotal - medicineGstTotal) * 100) / 100;
-  // Saved with each medicine: the MRP (`price`, as before) plus the split.
-  const medicineItemsForSave = () => medicineLines.map(({ base, gst, ...it }) => ({ ...it, base_price: base, gst_amount: gst }));
 
   const calculateTreatmentCharges = () =>
     priceListTotal +
@@ -156,9 +108,10 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     nursing_fees: 0,
     doctor_fees: 0,
     lab_test_charges: 0,
-    // Registration fee shown for records but deducted from balance due
+    // "Already paid" is only for a later invoice that repeats the fee. The
+    // registration invoice is where the fee is collected, so it is charged.
     registration_fee: isRegistrationInvoice ? registrationFee : 0,
-    reg_fee_already_paid: isRegistrationInvoice,
+    reg_fee_already_paid: false,
     consultation_fees: isConsultationInvoice ? consultationFee : 0,
     room_rent: 0,
     room_type: '',
@@ -181,6 +134,19 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
 
   const [messTab, setMessTab] = useState('patient'); // 'patient' | 'bystander'
 
+  // Money taken now. Blank means the whole balance, which is the usual case.
+  const [received, setReceived] = useState('');
+  const [advances, setAdvances] = useState([]);
+  const [useAdvance, setUseAdvance] = useState(true);
+  useEffect(() => {
+    const patientId = patient?.firebaseId || patient?.id;
+    if (!patientId) return;
+    getDocs(query(collection(db, 'patient_advances'), where('patient_id', '==', patientId)))
+      .then(snap => setAdvances(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => advanceBalance(a) > 0)))
+      .catch(e => console.error('Error loading advances:', e));
+  }, [patient]);
+  const advanceAvailable = advances.reduce((sum, a) => sum + advanceBalance(a), 0);
+
   const calcMessTotal = (meals) =>
     Object.values(meals).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
 
@@ -192,13 +158,13 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     return Math.max(1, Math.round((discharge - admission) / (1000 * 60 * 60 * 24)));
   };
 
-  // Doctor's/Nursing fees are a fixed per-day rate for IP stays — always kept in
+  // The doctor's fee is a fixed per-day rate for IP stays — always kept in
   // sync with the current "Days" value so they never drift out of date when the
   // stay length changes, the same way "Days" itself tracks the admission/discharge dates.
   const applyAutoFees = (data) => {
     if (invoiceType !== 'IP') return data;
     const days = parseFloat(data.days) || 0;
-    return { ...data, doctor_fees: days * DOCTOR_FEE_PER_DAY, nursing_fees: days * NURSE_FEE_PER_DAY };
+    return { ...data, doctor_fees: days * DOCTOR_FEE_PER_DAY };
   };
 
   const handleStayDateChange = (field, value) => {
@@ -244,7 +210,6 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
           updated.days = stayDays;
           updated.mess_days = stayDays;
           updated.doctor_fees = stayDays * DOCTOR_FEE_PER_DAY;
-          updated.nursing_fees = stayDays * NURSE_FEE_PER_DAY;
         }
         return updated;
       });
@@ -279,23 +244,17 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceType]);
 
+  const chargeLines = buildChargeLines({
+    ...formData,
+    invoice_type: invoiceType,
+    treatment_items: priceListItems,
+    additional_charges: additionalCharges,
+    patient_mess_per_day: calcMessTotal(formData.patient_meals),
+    bystander_mess_per_day: calcMessTotal(formData.bystander_meals),
+  });
+
   // Gross = every line item including registration fee
-  const calculateGross = () => {
-    let gross = 0;
-    gross += calculateTreatmentCharges();
-    gross += medicineBaseTotal; // GST-exclusive; the GST is added back via calculateGST()
-    gross += parseFloat(formData.nursing_fees) || 0;
-    gross += parseFloat(formData.doctor_fees) || 0;
-    gross += parseFloat(formData.lab_test_charges) || 0;
-    gross += parseFloat(formData.registration_fee) || 0;
-    gross += parseFloat(formData.consultation_fees) || 0;
-    if (invoiceType === 'IP') {
-      gross += (parseFloat(formData.room_rent) || 0) * (parseFloat(formData.days) || 0);
-      gross += calcMessTotal(formData.patient_meals) * (parseFloat(formData.mess_days) || 0);
-      gross += calcMessTotal(formData.bystander_meals) * (parseFloat(formData.mess_days) || 0);
-    }
-    return gross;
-  };
+  const calculateGross = () => chargeLines.reduce((sum, l) => sum + l.amount, 0);
 
   // Subtotal = gross minus registration fee already paid
   const calculateSubtotal = () => {
@@ -304,12 +263,26 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     return gross - regPaid;
   };
 
-  // GST applies only to medicines (treatment, room, mess and other charges
-  // carry none): the sum of each medicine's own GST, as split from its MRP.
-  const calculateGST = () => medicineGstTotal;
+  // No GST on patient invoices.
+  const calculateTotal = () => calculateSubtotal() - (parseFloat(formData.discount) || 0);
 
-  const calculateTotal = () => {
-    return calculateSubtotal() + calculateGST() - (parseFloat(formData.discount) || 0);
+  const planPayment = () => planNewBill({
+    total: calculateTotal(),
+    received,
+    mode: formData.payment_mode,
+    date: formData.invoice_date,
+    useAdvance,
+    advances,
+    user: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
+    at: new Date().toISOString(),
+  });
+
+  // What the invoice shows as "Payment Mode".
+  const paymentModeFor = (plan) => {
+    const payments = plan.payments || [];
+    if (payments.some(p => p.mode !== ADVANCE_MODE)) return formData.payment_mode;
+    if (payments.length) return ADVANCE_MODE;
+    return calculateTotal() > 0 ? 'Credit' : formData.payment_mode;
   };
 
   // "A" + zero-padded number, shared with medicine sale bills and reserved
@@ -318,6 +291,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
 
   const handleSaveInvoice = async () => {
     if (savingRef.current) return;
+    // Saving leaves this form open (for SMS / WhatsApp), so a second click
+    // must not create the same invoice again.
+    if (savedInvoiceData) { handlePrint(savedInvoiceData); return; }
+    const plan = planPayment();
+    if (plan.error) { alert(plan.error); return; }
     savingRef.current = true;
     try {
       setSaving(true);
@@ -335,8 +313,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         invoice_date: formData.invoice_date,
         treatment_charges: calculateTreatmentCharges(),
         treatment_items: priceListItems,
-        treatment_display: treatmentDisplay,
-        medicine_items: medicineItemsForSave(),
+        charge_layout: 'summary',
+        medicine_items: [],
         additional_charges: additionalCharges,
         nursing_fees: parseFloat(formData.nursing_fees) || 0,
         doctor_fees: parseFloat(formData.doctor_fees) || 0,
@@ -361,18 +339,18 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         gross_total: calculateGross(),
         subtotal: calculateSubtotal(),
         gst_percentage: 0,
-        gst_amount: calculateGST(),
+        gst_amount: 0,
         discount: parseFloat(formData.discount) || 0,
         total_amount: calculateTotal(),
-        payment_mode: formData.payment_mode,
+        payment_mode: paymentModeFor(plan),
+        payments: plan.payments,
         notes: formData.notes,
-        status: 'paid',
+        status: plan.status,
         created_at: new Date().toISOString(),
         created_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email
       };
 
-      const invoicesRef = collection(db, 'invoices');
-      const docRef = await addDoc(invoicesRef, invoiceData);
+      const docRef = await saveInvoiceWithAdvances(invoiceData, plan.applications);
 
       console.log('✅ Invoice created:', docRef.id);
 
@@ -469,8 +447,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
       invoice_date: formData.invoice_date,
       treatment_charges: calculateTreatmentCharges(),
       treatment_items: priceListItems,
-      treatment_display: treatmentDisplay,
-      medicine_items: medicineItemsForSave(),
+      charge_layout: 'summary',
+      medicine_items: [],
       additional_charges: additionalCharges,
       nursing_fees: parseFloat(formData.nursing_fees) || 0,
       doctor_fees: parseFloat(formData.doctor_fees) || 0,
@@ -490,10 +468,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
       gross_total: calculateGross(),
       subtotal: calculateSubtotal(),
       gst_percentage: 0,
-      gst_amount: calculateGST(),
+      gst_amount: 0,
       discount: parseFloat(formData.discount) || 0,
       total_amount: calculateTotal(),
-      payment_mode: formData.payment_mode,
+      payment_mode: paymentModeFor(planPayment()),
+      payments: planPayment().payments,
       notes: formData.notes
     };
 
@@ -759,80 +738,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                   <span>Total Treatment Charges</span>
                   <span>₹{calculateTreatmentCharges().toLocaleString('en-IN')}</span>
                 </div>
-
-                {priceListItems.length > 0 && (
-                  <div className="flex items-center justify-between gap-3 pt-2 mt-2 border-t border-gray-200">
-                    <span className="text-xs font-medium text-gray-500">On the printed invoice, list these as:</span>
-                    <div className="flex items-center bg-white rounded-lg p-0.5 text-xs font-medium border border-gray-200">
-                      {[
-                        { value: 'itemized', label: 'Itemized' },
-                        { value: 'by_day', label: 'By Day' },
-                        { value: 'summary', label: 'Summary' },
-                      ].map(opt => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setTreatmentDisplay(opt.value)}
-                          title={
-                            opt.value === 'itemized' ? 'Every distinct treatment on its own line, with quantity, rate, and amount = quantity × rate'
-                              : opt.value === 'by_day' ? 'One line per day, treatment names grouped together'
-                                : 'One lump total line — no per-treatment breakdown'
-                          }
-                          className={`px-2.5 py-1 rounded-md transition-colors ${treatmentDisplay === opt.value ? 'bg-teal-600 text-white' : 'text-gray-500 hover:text-gray-700'}`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
-
-              {/* Medicines — auto-synced from the daily log / visit log, same
-                  source and grouping-by-quantity treatment as Treatment Charges
-                  above, but for medicines instead of treatments. */}
-              {medicineItems.length > 0 && (
-                <div className="border border-gray-200 rounded-lg p-3 bg-gray-50">
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-sm font-medium text-gray-700">Medicines (₹)</label>
-                    <span className="text-xs text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
-                      Auto-synced from {invoiceType} case sheet & {invoiceType === 'IP' ? 'daily progress' : 'visit log'}
-                    </span>
-                  </div>
-                  <div className="space-y-1 mb-2">
-                    {medicineLines.map((it, idx) => (
-                      <div key={`mi-${idx}`} className="flex items-center justify-between text-sm">
-                        <span className="text-gray-700">{it.name} <span className="text-xs text-gray-400">({it.source})</span></span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-gray-800">₹{it.base.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                          <button
-                            type="button"
-                            onClick={() => removeMedicineItem(idx)}
-                            className="text-red-500 hover:text-red-700"
-                            title="Remove medicine"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="pt-2 mt-2 border-t border-gray-200 text-sm text-gray-700 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span>Medicine charges (before GST)</span>
-                      <span>₹{medicineBaseTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span>GST on medicines (CGST + SGST)</span>
-                      <span>₹{medicineGstTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-                    <div className="flex items-center justify-between font-bold text-gray-800">
-                      <span>Total Medicine Charges</span>
-                      <span>₹{medicineItemsTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               {/* Other charges grid */}
               <div className="grid grid-cols-2 gap-4">
@@ -852,9 +758,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nursing Fees (₹) {invoiceType === 'IP' && (
-                      <span className="text-xs font-normal text-teal-600">(auto: ₹{NURSE_FEE_PER_DAY}/day × {formData.days || 0})</span>
-                    )}
+                    Nursing Fees (₹)
                   </label>
                   <input
                     type="number"
@@ -972,7 +876,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                   </div>
                 </div>
 
-                {/* Mess Charges */}
+                {/* Diet Charges */}
                 <div className="mt-4 border border-gray-200 rounded-lg overflow-hidden">
                   <div className="flex items-center justify-between bg-gray-100 px-4 py-2">
                     <div className="flex gap-2">
@@ -981,7 +885,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                         onClick={() => setMessTab('patient')}
                         className={`px-4 py-1 rounded-full text-sm font-medium transition-colors ${messTab === 'patient' ? 'bg-teal-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-200'}`}
                       >
-                        Patient Mess
+                        Patient Diet
                       </button>
                       <button
                         type="button"
@@ -1038,7 +942,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                   </div>
 
                   <div className="bg-blue-50 px-4 py-2 text-sm text-blue-800 flex justify-between">
-                    <span>Total Mess Charges ({formData.mess_days || 0} days)</span>
+                    <span>Total Diet Charges ({formData.mess_days || 0} days)</span>
                     <span className="font-bold">₹{((calcMessTotal(formData.patient_meals) + calcMessTotal(formData.bystander_meals)) * (parseFloat(formData.mess_days) || 0)).toFixed(2)}</span>
                   </div>
                 </div>
@@ -1046,7 +950,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
             </>
           )}
 
-          {/* Discount (no GST on treatment invoices) */}
+          {/* Discount */}
           <div className="grid grid-cols-2 gap-4 mb-6">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Discount (₹)</label>
@@ -1057,6 +961,32 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 placeholder="0.00"
               />
+            </div>
+          </div>
+
+          {/* Payment */}
+          {advanceAvailable > 0 && (
+            <label className="flex items-center gap-2 mb-4 text-sm text-gray-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <input type="checkbox" checked={useAdvance} onChange={(e) => setUseAdvance(e.target.checked)} className="w-4 h-4 accent-teal-600" />
+              Use this patient's advance of {formatRupees(advanceAvailable)}
+            </label>
+          )}
+          <div className="grid grid-cols-2 gap-4 mb-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Amount received now (₹)</label>
+              <input
+                type="number"
+                min="0"
+                value={received}
+                onChange={(e) => setReceived(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                placeholder="Full amount"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                {planPayment().error
+                  ? <span className="text-red-600 font-semibold">{planPayment().error}</span>
+                  : 'Leave blank if paid in full. Enter less (or 0) to keep the rest as due.'}
+              </p>
             </div>
           </div>
 
@@ -1091,6 +1021,30 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
           {/* Totals Summary */}
           <div className="bg-gradient-to-r from-teal-600 to-teal-700 text-white p-6 rounded-lg mb-6">
             <div className="space-y-2">
+              <table className="w-full text-sm mb-3">
+                <thead>
+                  <tr className="border-b border-teal-400 text-left">
+                    <th className="py-1 font-semibold">Charge</th>
+                    <th className="py-1 font-semibold text-right">Days</th>
+                    <th className="py-1 font-semibold text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {chargeLines.map((l, i) => (
+                    <tr key={i}>
+                      <td className="py-0.5">{l.label}</td>
+                      <td className="py-0.5 text-right">{l.days ?? '-'}</td>
+                      <td className="py-0.5 text-right">₹{l.amount.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {invoiceType === 'IP' && Number(formData.days) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span>Total Days of Stay:</span>
+                  <span>{formData.days}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm">
                 <span>Gross Total:</span>
                 <span>₹{calculateGross().toFixed(2)}</span>
@@ -1101,18 +1055,6 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                   <span>-₹{parseFloat(formData.registration_fee).toFixed(2)}</span>
                 </div>
               )}
-              {medicineGstTotal > 0 && (
-                <>
-                  <div className="flex justify-between text-sm">
-                    <span>CGST (medicines):</span>
-                    <span>₹{(medicineGstTotal / 2).toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-sm">
-                    <span>SGST (medicines):</span>
-                    <span>₹{(medicineGstTotal / 2).toFixed(2)}</span>
-                  </div>
-                </>
-              )}
               {parseFloat(formData.discount) > 0 && (
                 <div className="flex justify-between text-sm">
                   <span>Discount:</span>
@@ -1120,9 +1062,21 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 </div>
               )}
               <div className="flex justify-between text-2xl font-bold pt-2 border-t border-teal-500">
-                <span>BALANCE DUE:</span>
+                <span>TOTAL:</span>
                 <span>₹{calculateTotal().toFixed(2)}</span>
               </div>
+              {!planPayment().error && (
+                <>
+                  <div className="flex justify-between text-sm">
+                    <span>Received{planPayment().applications.length ? ' (including advance)' : ''}:</span>
+                    <span>{formatRupees(planPayment().payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-bold">
+                    <span>Balance due after this:</span>
+                    <span>{formatRupees(calculateTotal() - planPayment().payments.reduce((sum, p) => sum + p.amount, 0))}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

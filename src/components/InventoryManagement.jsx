@@ -7,6 +7,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import AddMedicine from './AddMedicine';
+import PurchaseBillViewer from './PurchaseBillViewer';
 import { buildMedicineSalePrintHTML } from '../lib/medicineSalePrint';
 import { medicineBillDialog } from '../lib/medicineBillWhatsApp';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
@@ -14,6 +15,7 @@ import { hasPack, liquidStockLabel, totalMl } from '../lib/liquidUsage';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
 import { formatDateOnly } from '../lib/formatDate';
+import { live } from '../lib/payments';
 
 // Matches an Excel "GST Category" cell against a known category by key
 // ("standard"), full label ("Standard (Ayurvedic Medicine)"), or the short
@@ -73,6 +75,8 @@ const InventoryManagement = () => {
   const [showAddMedicine, setShowAddMedicine] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [expandedRow, setExpandedRow] = useState(null); // For showing detailed view
+  const [invoiceBatch, setInvoiceBatch] = useState(null); // batch whose invoice is open
+  const [invoiceItem, setInvoiceItem] = useState(null); // the medicine that batch belongs to (highlighted in the invoice)
 
   // Sales history — loaded once (lazily, on first row expand) and cached,
   // then filtered per-item client-side. medicine_sales has no per-item
@@ -510,7 +514,7 @@ const InventoryManagement = () => {
     try {
       setSalesHistoryLoading(true);
       const snap = await getDocs(collection(db, 'medicine_sales'));
-      setSalesHistory(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setSalesHistory(live(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
     } catch (error) {
       console.error('Error loading sales history:', error);
       setSalesHistory([]); // don't retry forever on failure
@@ -525,6 +529,14 @@ const InventoryManagement = () => {
     if (next) ensureSalesHistoryLoaded();
     const nextItem = next && items.find(i => i.firebaseId === next);
     if (nextItem && hasPack(nextItem)) loadUsage(nextItem.firebaseId);
+  };
+
+  // Deleting an invoice changes stock and can remove medicines, so reload.
+  const reloadAfterInvoiceDelete = () => {
+    setExpandedRow(null);
+    loadCount();
+    if (searchTerm.trim()) runSearch(searchTerm.trim());
+    else loadFirstPage();
   };
 
   const toggleSelected = (firebaseId) => {
@@ -1095,7 +1107,14 @@ const InventoryManagement = () => {
                                         <td className="px-3 py-2">{b.batch_number || '-'}</td>
                                         <td className="px-3 py-2 text-right">{b.quantity ?? '-'}</td>
                                         <td className="px-3 py-2 text-right">₹{(b.purchase_price || 0).toFixed(2)}</td>
-                                        <td className="px-3 py-2">{b.vendor_invoice_number || <span className="text-gray-400">-</span>}</td>
+                                        <td className="px-3 py-2">
+                                          {/* Only Manual Entry invoices are saved in a form that can be opened. */}
+                                          {b.purchase_bill_id || b.purchase_header ? (
+                                            <button onClick={() => { setInvoiceItem(item); setInvoiceBatch(b); }} className="text-blue-600 hover:underline font-medium" title="View invoice">
+                                              {b.vendor_invoice_number || (b.opening_balance ? 'Opening balance' : 'View invoice')}
+                                            </button>
+                                          ) : (b.vendor_invoice_number || <span className="text-gray-400">-</span>)}
+                                        </td>
                                         <td className="px-3 py-2">{b.vendor_name || <span className="text-gray-400">-</span>}</td>
                                       </tr>
                                     ))}
@@ -1265,6 +1284,10 @@ const InventoryManagement = () => {
       </div>
 
       {/* Add Medicine Modal */}
+      {invoiceBatch && (
+        <PurchaseBillViewer batch={invoiceBatch} highlightItem={invoiceItem} onClose={() => { setInvoiceBatch(null); setInvoiceItem(null); }} onDeleted={reloadAfterInvoiceDelete} />
+      )}
+
       {showAddMedicine && (
         <AddMedicine
           onClose={() => setShowAddMedicine(false)}

@@ -13,6 +13,7 @@ import { db } from '../lib/firebase';
 import { localDateString } from '../lib/expenses';
 import { flattenLines } from '../lib/salesAnalytics';
 import { buildMedicines, monthlyTrend } from '../lib/inventoryHealth';
+import { live } from '../lib/payments';
 
 const TEAL = '#0d9488';
 const AMBER = '#f59e0b';
@@ -246,8 +247,8 @@ const InventoryHealthDashboard = () => {
     );
     const unsubs = [
       watch('inventory', 'inventory', setInventory, d => ({ ...d.data(), id: d.id })),
-      watch('sales', 'medicine_sales', setSales, d => ({ id: d.id, ...d.data() })),
-      watch('expenses', 'expenses', setExpenses, d => d.data()),
+      watch('sales', 'medicine_sales', list => setSales(live(list)), d => ({ id: d.id, ...d.data() })),
+      watch('expenses', 'expenses', list => setExpenses(live(list)), d => d.data()),
     ];
     return () => unsubs.forEach(u => u());
   }, []);

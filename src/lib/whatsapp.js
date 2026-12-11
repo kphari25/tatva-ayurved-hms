@@ -58,6 +58,7 @@ const TEMPLATE_BODIES = {
   registration_confirmation: 'Hello {{1}}, your registration at Tatva Ayurved has been recorded under patient record number {{2}}. Our front desk team will assist you with your visit.',
   invoice_generated: 'Dear {{1}}, your invoice dated {{2}} ({{3}}) has been generated. Total amount: Rs.{{4}}. Payment mode: {{5}}. Patient ID: {{6}}. For any queries, please contact Tatva Ayurved.',
   invoice_copy: 'Dear {{1}}, please find attached your invoice {{2}} dated {{3}} from Tatva Ayurved. Total amount: Rs.{{4}}. For any queries, please contact Tatva Ayurved.',
+  diet_plan: 'Dear {{1}}, please find attached your diet plan from Tatva Ayurved, starting {{2}}. For any queries, please contact Tatva Ayurved.',
   appointment_confirmation: 'Dear {{1}}, your {{2}} at Tatva Ayurved is scheduled on {{3}} at {{4}} with {{5}}. Please arrive 10 minutes early.',
   doctor_appointment_notice: 'Hello {{1}}, an appointment is scheduled. Patient: {{2}} ({{3}}). Type: {{4}}. Date: {{5}} at {{6}}. Notes: {{7}}. Please check the schedule for details.',
 };
@@ -91,6 +92,12 @@ export const invoiceCopyTemplate = (patientName, d) => ({
     toLocalDate(d.invoice_date).toLocaleDateString('en-IN'),
     Number(d.total_amount).toFixed(2),
   ],
+});
+
+// Template with a PDF document header (the printed diet sheet).
+export const dietPlanTemplate = (patientName, startDate) => ({
+  name: 'diet_plan',
+  params: [patientName, startDate ? toLocalDate(startDate).toLocaleDateString('en-IN') : '-'],
 });
 
 export const appointmentTemplate = (patientName, d) => ({
@@ -136,6 +143,10 @@ export const whatsappApiEnabled = import.meta.env.VITE_WHATSAPP_API_ENABLED === 
 // The invoice-copy (PDF) option is shown only after the invoice_copy template is
 // approved and VITE_WHATSAPP_INVOICE_PDF_ENABLED=true is set in Vercel.
 export const invoicePdfEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_INVOICE_PDF_ENABLED === 'true';
+
+// Sending the diet plan PDF needs the diet_plan template approved and
+// VITE_WHATSAPP_DIET_PLAN_ENABLED=true set in Vercel.
+export const dietPlanPdfEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_DIET_PLAN_ENABLED === 'true';
 
 // ---- wa.me click-to-chat (no API needed) ----------------------------------
 // Opens WhatsApp with the message pre-filled; staff press Send. Must be called
