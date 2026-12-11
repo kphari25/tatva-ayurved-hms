@@ -7,6 +7,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsive
 import { loadDoctorsList } from '../lib/doctors';
 import { buildContext, classifyPatients, summarize, ROW_FILTERS, byDoctor } from '../lib/patientReport';
 import ReportPatientList from './ReportPatientList';
+import DailyPatientRegister from './DailyPatientRegister';
 import TherapistReport from './TherapistReport';
 import { live } from '../lib/payments';
 
@@ -288,7 +289,7 @@ const Reports = () => {
             <p className="text-gray-600 text-sm">Patients, doctors, therapists and inventory movement</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${activeTab === 'register' ? 'hidden' : ''}`}>
           {[
             { id: 'this-month', label: '1 Month' },
             { id: 'last-3', label: 'Last 3 Months' },
@@ -338,6 +339,7 @@ const Reports = () => {
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 mb-6">
             <div className="flex border-b border-gray-100">
               {[
+                { id: 'register', label: 'Daily Register', icon: Calendar },
                 { id: 'patients', label: 'Patient Reports', icon: Users },
                 { id: 'doctors', label: 'Patients by Doctor', icon: Stethoscope },
                 { id: 'therapists', label: 'Therapist Report', icon: HandHeart },
@@ -359,6 +361,8 @@ const Reports = () => {
               })}
             </div>
           </div>
+
+          {activeTab === 'register' && <DailyPatientRegister />}
 
           {activeTab === 'patients' && (
             <div className="space-y-6">
