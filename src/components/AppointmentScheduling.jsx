@@ -20,7 +20,7 @@ const STATUS_STYLES = {
   cancelled: 'bg-red-100 text-red-800',
 };
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+const todayISO = () => toDateStr(new Date());
 
 // ─── Consultation Outcome tracking ─────────────────────────────────────────
 const OUTCOME_OPTIONS = [
@@ -390,7 +390,7 @@ function getWeekDates(baseDate) {
   return Array.from({ length: 7 }, (_, i) => {
     const dd = new Date(monday);
     dd.setDate(monday.getDate() + i);
-    return dd.toISOString().split('T')[0];
+    return toDateStr(dd);
   });
 }
 
@@ -403,7 +403,7 @@ const WeeklyGridView = ({ therapists, allAppointments, weekBase, setWeekBase, on
   const shiftWeek = (dir) => {
     const d = new Date(weekBase + 'T00:00:00');
     d.setDate(d.getDate() + dir * 7);
-    setWeekBase(d.toISOString().split('T')[0]);
+    setWeekBase(toDateStr(d));
   };
 
   const weekLabel = `${new Date(weekDates[0] + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} – ${new Date(weekDates[6] + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
@@ -563,7 +563,7 @@ const MonthlyCalendarView = ({ therapists, allAppointments, calendarMonth, setCa
 
   const days = Array.from({ length: daysInMonth }, (_, i) => {
     const d = new Date(year, month, i + 1);
-    return d.toISOString().split('T')[0];
+    return toDateStr(d);
   });
 
   const prevMonth = () => setCalendarMonth(new Date(year, month - 1, 1));
@@ -809,7 +809,7 @@ const AppointmentScheduling = () => {
   const shiftDate = (days) => {
     const d = new Date(selectedDate + 'T00:00:00');
     d.setDate(d.getDate() + days);
-    setSelectedDate(d.toISOString().split('T')[0]);
+    setSelectedDate(toDateStr(d));
   };
 
   const openAddModal = () => { setEditingAppointment(null); setShowModal(true); };
