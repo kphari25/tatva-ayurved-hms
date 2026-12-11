@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle } from 'lucide-react';
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle, FileText } from 'lucide-react';
+import { collection, getDocs, getDoc, setDoc, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays } from '../lib/dietPlan';
+import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays, templateFromForm, applyTemplate } from '../lib/dietPlan';
 import { toWhatsAppNumber, dietPlanTemplate, dietPlanPdfEnabled } from '../lib/whatsapp';
 import { buildDietPlanPdfBase64, dietPlanPdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
@@ -50,6 +50,7 @@ const DietModule = () => {
   const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
   const [dayPick, setDayPick] = useState(null); // { plan, action: 'whatsapp' | 'print', mode, from, to } — which days to send or print
 
+  const [template, setTemplate] = useState(null); // default diet plan, pulled into new plans
   const [formData, setFormData] = useState(blankForm);
   const [activeDay, setActiveDay] = useState(0);
   const [countText, setCountText] = useState('1'); // Number of Days box; applied on blur / Enter / the − + buttons
@@ -80,11 +81,56 @@ const DietModule = () => {
       }));
       setDietPlans(dietData);
 
+      // Default template (one for the whole hospital)
+      const tplSnap = await getDoc(doc(db, 'settings', 'diet_template'));
+      setTemplate(tplSnap.exists() ? tplSnap.data() : null);
+
     } catch (error) {
       console.error('Error loading data:', error);
       alert('Failed to load data: ' + error.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Opens a blank plan, pre-filled from the default template when there is one.
+  const openNewForm = () => {
+    const form = template ? applyTemplate(blankForm(), template) : blankForm();
+    setEditingPlan(null);
+    setFormData(form);
+    setCountText(String(form.days.length));
+    setActiveDay(0);
+    setSelectedPatient(null);
+    setPatientSearch('');
+    setShowAddForm(true);
+  };
+
+  // Replaces the menus on screen with the default template (patient, dates,
+  // allergies and restrictions are kept).
+  const loadTemplate = () => {
+    if (!template) return;
+    if (formData.days.some(dayHasContent) && !window.confirm('Replace the menus on this plan with the default template?')) return;
+    const form = applyTemplate(formData, template);
+    setFormData(form);
+    setCountText(String(form.days.length));
+    setActiveDay(0);
+  };
+
+  const saveAsTemplate = async () => {
+    if (!formData.days.some(dayHasContent)) { alert('Fill in at least one day\'s menu first.'); return; }
+    if (template && !window.confirm('Replace the existing default template with this plan\'s menus?')) return;
+    try {
+      const data = {
+        ...templateFromForm(formData),
+        updated_at: new Date().toISOString(),
+        updated_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
+      };
+      await setDoc(doc(db, 'settings', 'diet_template'), data);
+      setTemplate(data);
+      alert('Saved as the default diet plan template.');
+    } catch (error) {
+      console.error('Error saving template:', error);
+      alert('Failed to save template: ' + error.message);
     }
   };
 
@@ -291,7 +337,7 @@ const DietModule = () => {
             </div>
           </div>
           <button
-            onClick={() => setShowAddForm(!showAddForm)}
+            onClick={() => (showAddForm ? resetForm() : openNewForm())}
             className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
           >
             <Plus className="w-5 h-5" />
@@ -308,6 +354,20 @@ const DietModule = () => {
           </h2>
           
           <form onSubmit={handleSubmit}>
+            {/* Default template */}
+            <div className="mb-6 p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center gap-3">
+              <FileText className="w-5 h-5 text-amber-600" />
+              <p className="text-sm text-gray-700 flex-1 min-w-[14rem]">
+                {template
+                  ? `Default template: ${template.diet_type || 'Regular'}, ${template.days?.length || 1} day(s). New plans start from it; change anything for this patient.`
+                  : 'No default template yet. Fill in the menus below, then save them as the default.'}
+              </p>
+              {template && (
+                <button type="button" onClick={loadTemplate} className="px-3 py-1.5 text-sm border border-amber-300 bg-white rounded-lg hover:bg-amber-100">Load default template</button>
+              )}
+              <button type="button" onClick={saveAsTemplate} className="px-3 py-1.5 text-sm border border-amber-300 bg-white rounded-lg hover:bg-amber-100">Save as default template</button>
+            </div>
+
             {/* Patient Selection */}
             <div className="mb-6">
               <label className="block text-sm font-medium text-gray-700 mb-2">Select In-Patient</label>
@@ -559,7 +619,7 @@ const DietModule = () => {
             <Utensils className="w-16 h-16 text-gray-300 mx-auto mb-4" />
             <p className="text-gray-600">No diet plans created yet</p>
             <button
-              onClick={() => setShowAddForm(true)}
+              onClick={openNewForm}
               className="mt-4 px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
             >
               Create First Plan
