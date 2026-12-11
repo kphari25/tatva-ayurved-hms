@@ -52,6 +52,28 @@ export const dietPlanDays = (plan) => (Array.isArray(plan.days) && plan.days.len
 export const resizeDays = (days, start, count) =>
   Array.from({ length: count }, (_, i) => ({ ...(days[i] || emptyDay()), date: start ? addDays(start, i) : '' }));
 
+// Default diet plan template. It keeps only what carries from patient to patient —
+// diet type, calories, notes and each day's menu. Patient, dates, allergies and
+// restrictions are never part of it.
+export const templateFromForm = (form) => ({
+  diet_type: form.diet_type || 'Regular',
+  calories_target: form.calories_target || '',
+  notes: form.notes || '',
+  days: form.days.map(({ date, number, ...menu }) => menu),
+});
+
+// A plan form with the template's content filled in, re-dated from the form's start date.
+export const applyTemplate = (form, template) => {
+  const menus = (template.days?.length ? template.days : [emptyDay()]).map(d => ({ ...emptyDay(), ...d }));
+  return {
+    ...form,
+    diet_type: template.diet_type || form.diet_type,
+    calories_target: template.calories_target || '',
+    notes: template.notes || '',
+    days: resizeDays(menus, form.start_date, menus.length),
+  };
+};
+
 // Just days from..to (1-based, inclusive) of a plan, for sending or printing part
 // of it. Each keeps its own number so a single day still reads "Day 3 of 7".
 export const selectDays = (plan, from, to) => {
