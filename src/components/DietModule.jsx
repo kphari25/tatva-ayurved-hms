@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle, FileText } from 'lucide-react';
+import DietStart from './DietStart';
 import { collection, getDocs, getDoc, setDoc, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays, templateFromForm, applyTemplate } from '../lib/dietPlan';
@@ -50,7 +51,11 @@ const DietModule = () => {
   const [waDialog, setWaDialog] = useState(null); // confirm-before-send WhatsApp dialog
   const [dayPick, setDayPick] = useState(null); // { plan, action: 'whatsapp' | 'print', mode, from, to } — which days to send or print
 
-  const [template, setTemplate] = useState(null); // default diet plan, pulled into new plans
+  const [templates, setTemplates] = useState([]); // named diet templates
+  const [formMode, setFormMode] = useState('plan'); // the editor is writing a patient's 'plan' or a 'template'
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [tab, setTab] = useState('start'); // 'start' (templates + in-patients) | 'plans' (every saved plan)
+  const [openPatientId, setOpenPatientId] = useState(null);
   const [formData, setFormData] = useState(blankForm);
   const [activeDay, setActiveDay] = useState(0);
   const [countText, setCountText] = useState('1'); // Number of Days box; applied on blur / Enter / the − + buttons
@@ -81,9 +86,19 @@ const DietModule = () => {
       }));
       setDietPlans(dietData);
 
-      // Default template (one for the whole hospital)
-      const tplSnap = await getDoc(doc(db, 'settings', 'diet_template'));
-      setTemplate(tplSnap.exists() ? tplSnap.data() : null);
+      const tplSnapshot = await getDocs(collection(db, 'diet_templates'));
+      const tplData = tplSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      // The single "default template" saved by the earlier version becomes a named one.
+      const oldDefault = await getDoc(doc(db, 'settings', 'diet_template'));
+      if (oldDefault.exists()) {
+        if (!tplData.some(t => t.id === 'default')) {
+          const data = { name: 'Default template', ...oldDefault.data() };
+          await setDoc(doc(db, 'diet_templates', 'default'), data);
+          tplData.push({ id: 'default', ...data });
+        }
+        await deleteDoc(oldDefault.ref);
+      }
+      setTemplates(tplData.sort((a, b) => String(a.name).localeCompare(String(b.name))));
 
     } catch (error) {
       console.error('Error loading data:', error);
@@ -93,44 +108,87 @@ const DietModule = () => {
     }
   };
 
-  // Opens a blank plan, pre-filled from the default template when there is one.
-  const openNewForm = () => {
-    const form = template ? applyTemplate(blankForm(), template) : blankForm();
-    setEditingPlan(null);
+  // Puts a form on screen in the editor.
+  const showForm = (mode, form, { patient = null, plan = null, template = null, day = 0 } = {}) => {
+    setFormMode(mode);
     setFormData(form);
-    setCountText(String(form.days.length));
-    setActiveDay(0);
-    setSelectedPatient(null);
+    setEditingPlan(plan);
+    setEditingTemplate(template);
+    setSelectedPatient(patient);
     setPatientSearch('');
+    setCountText(String(form.days.length));
+    setActiveDay(Math.min(day, form.days.length - 1));
     setShowAddForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Replaces the menus on screen with the default template (patient, dates,
-  // allergies and restrictions are kept).
-  const loadTemplate = () => {
+  // A new plan for a patient (if given), blank or filled from a template.
+  const openNewForm = (patient = null, template = null) => {
+    const base = patient
+      ? { ...blankForm(), patient_id: patient.id, patient_name: patientFullName(patient) }
+      : blankForm();
+    showForm('plan', template ? applyTemplate(base, template) : base, { patient });
+  };
+
+  // Templates have no patient or dates: just a name and the menus.
+  const openTemplateForm = (template = null) => {
+    const blank = { ...blankForm(), name: '', start_date: '', days: [emptyDay()] };
+    showForm('template', template ? { ...applyTemplate(blank, template), name: template.name } : blank, { template });
+  };
+
+  // Replaces the menus on screen with a template's (patient, dates, allergies
+  // and restrictions are kept).
+  const loadTemplate = (id) => {
+    const template = templates.find(t => t.id === id);
     if (!template) return;
-    if (formData.days.some(dayHasContent) && !window.confirm('Replace the menus on this plan with the default template?')) return;
+    if (formData.days.some(dayHasContent) && !window.confirm(`Replace the menus on this plan with "${template.name}"?`)) return;
     const form = applyTemplate(formData, template);
     setFormData(form);
     setCountText(String(form.days.length));
     setActiveDay(0);
   };
 
-  const saveAsTemplate = async () => {
-    if (!formData.days.some(dayHasContent)) { alert('Fill in at least one day\'s menu first.'); return; }
-    if (template && !window.confirm('Replace the existing default template with this plan\'s menus?')) return;
+  // Saves the menus on screen as a template: the one being edited, or a new one.
+  const saveTemplate = async (name) => {
+    if (!name) { alert('Give the template a name.'); return false; }
+    if (!formData.days.some(dayHasContent)) { alert('Fill in at least one day\'s menu first.'); return false; }
+    if (templates.some(t => t.id !== editingTemplate?.id && t.name.trim().toLowerCase() === name.toLowerCase())) {
+      alert(`A template named "${name}" already exists. Use another name.`);
+      return false;
+    }
     try {
       const data = {
+        name,
         ...templateFromForm(formData),
         updated_at: new Date().toISOString(),
         updated_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
       };
-      await setDoc(doc(db, 'settings', 'diet_template'), data);
-      setTemplate(data);
-      alert('Saved as the default diet plan template.');
+      const ref = editingTemplate ? doc(db, 'diet_templates', editingTemplate.id) : doc(collection(db, 'diet_templates'));
+      await setDoc(ref, data);
+      setTemplates(list => [...list.filter(t => t.id !== ref.id), { id: ref.id, ...data }]
+        .sort((a, b) => a.name.localeCompare(b.name)));
+      alert(`Template "${name}" saved.`);
+      return true;
     } catch (error) {
       console.error('Error saving template:', error);
       alert('Failed to save template: ' + error.message);
+      return false;
+    }
+  };
+
+  const saveAsTemplate = () => {
+    const name = window.prompt('Name for this template');
+    if (name !== null) saveTemplate(name.trim());
+  };
+
+  const handleDeleteTemplate = async (template) => {
+    if (!window.confirm(`Delete the template "${template.name}"? Plans already given to patients are not affected.`)) return;
+    try {
+      await deleteDoc(doc(db, 'diet_templates', template.id));
+      setTemplates(list => list.filter(t => t.id !== template.id));
+    } catch (error) {
+      console.error('Error deleting template:', error);
+      alert('Failed to delete template: ' + error.message);
     }
   };
 
@@ -151,6 +209,11 @@ const DietModule = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (formMode === 'template') {
+      if (await saveTemplate(formData.name.trim())) resetForm();
+      return;
+    }
 
     if (!formData.patient_id) {
       alert('Please select a patient');
@@ -192,13 +255,8 @@ const DietModule = () => {
   const handleEdit = (plan, dayIndex = 0) => {
     const { id, ...rest } = plan;
     const days = dietPlanDays(plan).map(d => ({ ...emptyDay(d.date), ...d }));
-    setEditingPlan(plan);
-    setFormData({ ...blankForm(), ...rest, start_date: plan.start_date || days[0].date || isoDate(new Date()), days });
-    setCountText(String(days.length));
-    setActiveDay(Math.min(dayIndex, days.length - 1));
-    setSelectedPatient(patients.find(p => p.id === plan.patient_id));
-    setShowAddForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const form = { ...blankForm(), ...rest, start_date: plan.start_date || days[0].date || isoDate(new Date()), days };
+    showForm('plan', form, { plan, patient: patients.find(p => p.id === plan.patient_id), day: dayIndex });
   };
 
   const setStartDate = (value) => {
@@ -256,6 +314,8 @@ const DietModule = () => {
     setSelectedPatient(null);
     setPatientSearch('');
     setEditingPlan(null);
+    setEditingTemplate(null);
+    setFormMode('plan');
     setShowAddForm(false);
   };
 
@@ -321,6 +381,13 @@ const DietModule = () => {
     win.print();
   };
 
+  // Sending checks for a phone number before asking which days.
+  const sendPlan = (plan) => {
+    if (!toWhatsAppNumber(patientFor(plan)?.phone)) { handleWhatsApp(plan); return; } // shows the no-number message
+    askDays(plan, 'whatsapp');
+  };
+
+  const isTemplate = formMode === 'template';
   const ipPatients = patients.filter(isAdmittedIP);
   const matchingPatients = searchPatients(ipPatients, patientSearch);
 
@@ -336,13 +403,11 @@ const DietModule = () => {
               <p className="text-gray-600 text-sm">Manage patient meal plans and dietary requirements</p>
             </div>
           </div>
-          <button
-            onClick={() => (showAddForm ? resetForm() : openNewForm())}
-            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
-          >
-            <Plus className="w-5 h-5" />
-            {showAddForm ? 'Cancel' : 'New Diet Plan'}
-          </button>
+          {showAddForm && (
+            <button onClick={resetForm} className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-100 flex items-center gap-2">
+              <X className="w-5 h-5" /> Cancel
+            </button>
+          )}
         </div>
       </div>
 
@@ -350,75 +415,100 @@ const DietModule = () => {
       {showAddForm && (
         <div className="bg-white rounded-xl shadow-md p-6 mb-6">
           <h2 className="text-xl font-bold text-gray-800 mb-4">
-            {editingPlan ? 'Edit Diet Plan' : 'Create New Diet Plan'}
+            {isTemplate
+              ? (editingTemplate ? 'Edit Diet Template' : 'New Diet Template')
+              : (editingPlan ? 'Edit Diet Plan' : 'Create New Diet Plan')}
           </h2>
           
           <form onSubmit={handleSubmit}>
-            {/* Default template */}
-            <div className="mb-6 p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center gap-3">
-              <FileText className="w-5 h-5 text-amber-600" />
-              <p className="text-sm text-gray-700 flex-1 min-w-[14rem]">
-                {template
-                  ? `Default template: ${template.diet_type || 'Regular'}, ${template.days?.length || 1} day(s). New plans start from it; change anything for this patient.`
-                  : 'No default template yet. Fill in the menus below, then save them as the default.'}
-              </p>
-              {template && (
-                <button type="button" onClick={loadTemplate} className="px-3 py-1.5 text-sm border border-amber-300 bg-white rounded-lg hover:bg-amber-100">Load default template</button>
-              )}
-              <button type="button" onClick={saveAsTemplate} className="px-3 py-1.5 text-sm border border-amber-300 bg-white rounded-lg hover:bg-amber-100">Save as default template</button>
-            </div>
+            {isTemplate ? (
+              <div className="mb-6">
+                <label htmlFor="template-name" className="block text-sm font-medium text-gray-700 mb-2">Template Name</label>
+                <input
+                  id="template-name"
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                  placeholder="e.g., Diabetic 7-day"
+                  required
+                  autoFocus
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
+            ) : (
+              <div className="mb-6 p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center gap-3">
+                <FileText className="w-5 h-5 text-amber-600" />
+                {templates.length > 0 ? (
+                  <select
+                    value=""
+                    onChange={(e) => loadTemplate(e.target.value)}
+                    aria-label="Fill from a template"
+                    className="flex-1 min-w-[14rem] px-3 py-1.5 text-sm border border-amber-300 rounded-lg bg-white"
+                  >
+                    <option value="">Fill from a template…</option>
+                    {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                ) : (
+                  <p className="text-sm text-gray-700 flex-1 min-w-[14rem]">No templates yet.</p>
+                )}
+                <button type="button" onClick={saveAsTemplate} className="px-3 py-1.5 text-sm border border-amber-300 bg-white rounded-lg hover:bg-amber-100">Save these menus as a template</button>
+              </div>
+            )}
 
             {/* Patient Selection */}
-            <div className="mb-6">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Select In-Patient</label>
+            {!isTemplate && (
+              <div className="mb-6">
+                <label className="block text-sm font-medium text-gray-700 mb-2">Select In-Patient</label>
 
-              {selectedPatient ? (
-                <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-gray-900">{patientFullName(selectedPatient)}</p>
-                    <p className="text-sm text-gray-600">
-                      {selectedPatient.ip_number || selectedPatient.mrd_number || selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender} • {selectedPatient.phone || 'No phone'}
-                    </p>
-                  </div>
-                  <button type="button" onClick={clearPatient} title="Change patient" className="text-red-600 hover:text-red-700">
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-                    <input
-                      type="text"
-                      value={patientSearch}
-                      onChange={(e) => setPatientSearch(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
-                      placeholder="Search admitted in-patients by name or IP number..."
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                  <div className="mt-2 max-h-52 overflow-y-auto border border-gray-200 rounded-lg">
-                    {matchingPatients.length === 0 ? (
-                      <p className="p-3 text-sm text-gray-500">
-                        {loading ? 'Loading patients...' : ipPatients.length === 0 ? 'No in-patients are admitted right now.' : 'No admitted in-patient matches that search.'}
+                {selectedPatient ? (
+                  <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
+                    <div>
+                      <p className="font-medium text-gray-900">{patientFullName(selectedPatient)}</p>
+                      <p className="text-sm text-gray-600">
+                        {selectedPatient.ip_number || selectedPatient.mrd_number || selectedPatient.patient_number} • {selectedPatient.age || 'N/A'} yrs • {selectedPatient.gender} • {selectedPatient.phone || 'No phone'}
                       </p>
-                    ) : matchingPatients.map(patient => (
-                      <button
-                        key={patient.id}
-                        type="button"
-                        onClick={() => handlePatientSelect(patient)}
-                        className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
-                      >
-                        <p className="font-medium text-gray-900">{patientFullName(patient)}</p>
-                        <p className="text-sm text-gray-600">
-                          {[patient.ip_number, patient.mrd_number || patient.patient_number, patient.room_number && `Room ${patient.room_number}`].filter(Boolean).join(' • ')}
-                        </p>
-                      </button>
-                    ))}
+                    </div>
+                    <button type="button" onClick={clearPatient} title="Change patient" className="text-red-600 hover:text-red-700">
+                      <X className="w-5 h-5" />
+                    </button>
                   </div>
-                </>
-              )}
-            </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                      <input
+                        type="text"
+                        value={patientSearch}
+                        onChange={(e) => setPatientSearch(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                        placeholder="Search admitted in-patients by name or IP number..."
+                        className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="mt-2 max-h-52 overflow-y-auto border border-gray-200 rounded-lg">
+                      {matchingPatients.length === 0 ? (
+                        <p className="p-3 text-sm text-gray-500">
+                          {loading ? 'Loading patients...' : ipPatients.length === 0 ? 'No in-patients are admitted right now.' : 'No admitted in-patient matches that search.'}
+                        </p>
+                      ) : matchingPatients.map(patient => (
+                        <button
+                          key={patient.id}
+                          type="button"
+                          onClick={() => handlePatientSelect(patient)}
+                          className="w-full p-3 text-left hover:bg-gray-50 border-b last:border-b-0"
+                        >
+                          <p className="font-medium text-gray-900">{patientFullName(patient)}</p>
+                          <p className="text-sm text-gray-600">
+                            {[patient.ip_number, patient.mrd_number || patient.patient_number, patient.room_number && `Room ${patient.room_number}`].filter(Boolean).join(' • ')}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Diet Details */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
@@ -449,16 +539,18 @@ const DietModule = () => {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Start Date</label>
-                <input
-                  type="date"
-                  value={formData.start_date}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  required
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                />
-              </div>
+              {!isTemplate && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Start Date</label>
+                  <input
+                    type="date"
+                    value={formData.start_date}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    required
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Number of Days</label>
                 <div className="flex items-center gap-2">
@@ -478,28 +570,30 @@ const DietModule = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 mb-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Allergies</label>
-                <input
-                  type="text"
-                  value={formData.allergies}
-                  onChange={(e) => setFormData({ ...formData, allergies: e.target.value })}
-                  placeholder="e.g., Nuts, Dairy"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                />
+            {!isTemplate && (
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Allergies</label>
+                  <input
+                    type="text"
+                    value={formData.allergies}
+                    onChange={(e) => setFormData({ ...formData, allergies: e.target.value })}
+                    placeholder="e.g., Nuts, Dairy"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Dietary Restrictions</label>
+                  <input
+                    type="text"
+                    value={formData.restrictions}
+                    onChange={(e) => setFormData({ ...formData, restrictions: e.target.value })}
+                    placeholder="e.g., No sugar, Low salt"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Dietary Restrictions</label>
-                <input
-                  type="text"
-                  value={formData.restrictions}
-                  onChange={(e) => setFormData({ ...formData, restrictions: e.target.value })}
-                  placeholder="e.g., No sugar, Low salt"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                />
-              </div>
-            </div>
+            )}
 
             {/* Day-by-day menu */}
             <div className="mb-4">
@@ -523,7 +617,7 @@ const DietModule = () => {
               {formData.days[activeDay] && (
                 <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <p className="font-medium text-gray-800">Day {activeDay + 1} of {formData.days.length} · {longDate(formData.days[activeDay].date)}</p>
+                    <p className="font-medium text-gray-800">Day {activeDay + 1} of {formData.days.length}{isTemplate ? '' : ` · ${longDate(formData.days[activeDay].date)}`}</p>
                     <div className="flex gap-2">
                       {activeDay > 0 && (
                         <button type="button" onClick={copyFromPreviousDay} className="px-3 py-1 text-sm border border-gray-300 bg-white rounded-lg hover:bg-gray-100">Copy previous day</button>
@@ -586,13 +680,49 @@ const DietModule = () => {
                 className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
               >
                 <Save className="w-5 h-5" />
-                {editingPlan ? 'Update Plan' : 'Create Plan'}
+                {isTemplate ? 'Save Template' : editingPlan ? 'Update Plan' : 'Create Plan'}
               </button>
             </div>
           </form>
         </div>
       )}
 
+      {!showAddForm && (
+        <div className="flex gap-6 border-b border-gray-200 mb-6">
+          {[['start', 'Templates & In-Patients'], ['plans', `All Diet Plans (${dietPlans.length})`]].map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setTab(key)}
+              aria-current={tab === key ? 'page' : undefined}
+              className={`pb-2 -mb-px border-b-2 font-medium ${tab === key ? 'border-green-600 text-green-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!showAddForm && tab === 'start' && (loading ? (
+        <div className="p-12 text-center text-gray-600">Loading...</div>
+      ) : (
+        <DietStart
+          templates={templates}
+          ipPatients={ipPatients}
+          plans={dietPlans}
+          openPatientId={openPatientId}
+          onOpenPatient={setOpenPatientId}
+          onNewTemplate={() => openTemplateForm()}
+          onEditTemplate={openTemplateForm}
+          onDeleteTemplate={handleDeleteTemplate}
+          onAssignTemplate={openNewForm}
+          onNewPlan={(patient) => openNewForm(patient)}
+          onEditPlan={(plan) => handleEdit(plan)}
+          onPrintPlan={(plan) => askDays(plan, 'print')}
+          onSendPlan={sendPlan}
+        />
+      ))}
+
+      {!showAddForm && tab === 'plans' && (<>
       {/* Search */}
       <div className="bg-white rounded-xl shadow-md p-4 mb-6">
         <div className="relative">
@@ -619,7 +749,7 @@ const DietModule = () => {
             <Utensils className="w-16 h-16 text-gray-300 mx-auto mb-4" />
             <p className="text-gray-600">No diet plans created yet</p>
             <button
-              onClick={openNewForm}
+              onClick={() => openNewForm()}
               className="mt-4 px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
             >
               Create First Plan
@@ -644,10 +774,7 @@ const DietModule = () => {
                     <Printer className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => {
-                      if (!toWhatsAppNumber(patientFor(plan)?.phone)) { handleWhatsApp(plan); return; } // shows the no-number message
-                      askDays(plan, 'whatsapp');
-                    }}
+                    onClick={() => sendPlan(plan)}
                     title={patientFor(plan)?.phone ? `Send on WhatsApp to ${patientFor(plan).phone}` : 'No phone number on file'}
                     className="p-2 text-green-600 hover:bg-green-50 rounded"
                   >
@@ -736,6 +863,7 @@ const DietModule = () => {
           ))
         )}
       </div>
+      </>)}
 
       {dayPick && (() => {
         const n = dietPlanDays(dayPick.plan).length;
