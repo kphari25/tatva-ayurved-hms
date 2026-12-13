@@ -232,6 +232,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    e.currentTarget.scrollTop = 0; // so an error at the top is seen
     if (!formData.patient.trim()) {
       setError('Patient name, date and time are required.');
       return;
@@ -475,6 +476,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    e.currentTarget.scrollTop = 0; // so an error at the top is seen
     if (fields.sendDoctorWhatsApp && !doctorPhoneFor(doctors, fields.doctorId)) {
       setError('Choose a doctor who has a phone number on file to send them a WhatsApp.');
       return;

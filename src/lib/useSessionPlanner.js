@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useDaysAppointments } from './useDayAppointments';
-import { bookingFor, sameSlot, sessionProblem } from './therapyAvailability';
+import { bookingFor, sameSlot, sessionProblem, therapyRequirement } from './therapyAvailability';
 
 export const MAX_SESSIONS = 30;
 
@@ -27,6 +27,8 @@ export const useSessionPlanner = (initial) => {
       if (!session.date || !session.time) return { error: `${label(i)}date and time are required.` };
       const badDate = dateError?.(session.date);
       if (badDate) return { error: `${label(i)}${badDate}` };
+      const unmet = therapyRequirement(bookingFor(base, session), original);
+      if (unmet) return { error: `${label(i)}${unmet}` };
       const day = dayFor(session.date);
       if (!day.loaded && !sameSlot(bookingFor(base, session), original)) {
         return { error: 'Still checking therapist and room availability. Please try again in a moment.' };
