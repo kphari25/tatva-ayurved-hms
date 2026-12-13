@@ -629,7 +629,7 @@ function App() {
           </div>
         )}
 
-        {currentView === 'scheduling' && <AppointmentScheduling />}
+        {currentView === 'scheduling' && <AppointmentScheduling isAdmin={isAdminRole} />}
 
         {currentView === 'room-management' && <RoomManagement />}
 
