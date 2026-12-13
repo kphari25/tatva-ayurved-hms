@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { hasPack, liquidStockLabel, mlValue, sellPerMl } from '../lib/liquidUsage';
+import { medicineForm, nextInstructions, TABLET_INSTRUCTIONS } from '../lib/medicineInstructions';
 
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
@@ -37,6 +38,8 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
   const [loadingInventory, setLoadingInventory] = useState(true);
   const [openDropdown, setOpenDropdown] = useState(null);
   const [dropdownRect, setDropdownRect] = useState(null);
+  // Tablet rows where "Type my own" was chosen instead of a standard option.
+  const [customRows, setCustomRows] = useState({});
   const containerRef = useRef(null);
   const dropdownRef = useRef(null);
   const fieldRefs = useRef({});
@@ -107,15 +110,21 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
       String(m.item_code || '').toLowerCase().includes(q.toLowerCase())
     ).slice(0, 8);
 
+  // Fills in (or clears) the standard instructions for the medicine now on the row.
+  const withInstructions = (row, med) => {
+    const form = medicineForm(row.item_name, med);
+    return { ...row, med_form: form, instructions: nextInstructions(row.instructions, form) };
+  };
+
   const handleNameChange = (rowId, value) => {
-    setRows(rows.map(r => r.id === rowId ? { ...r, item_name: value, item_code: '', mrp: 0, inventory_id: '', pack_size: 0, ml_used: '' } : r));
+    setRows(rows.map(r => r.id === rowId ? withInstructions({ ...r, item_name: value, item_code: '', mrp: 0, inventory_id: '', pack_size: 0, ml_used: '' }) : r));
     openDropdownFor(rowId);
   };
 
   const handleSelectMedicine = (rowId, med) => {
     let updated = rows.map(r =>
       r.id === rowId
-        ? { ...r, item_name: med.item_name || med.item_code, item_code: med.item_code || '', mrp: Number(med.mrp) || 0, inventory_id: med.id, pack_size: hasPack(med) ? Number(med.pack_size) : 0, pack_unit: med.pack_unit || 'ml', ml_used: '' }
+        ? withInstructions({ ...r, item_name: med.item_name || med.item_code, item_code: med.item_code || '', mrp: Number(med.mrp) || 0, inventory_id: med.id, pack_size: hasPack(med) ? Number(med.pack_size) : 0, pack_unit: med.pack_unit || 'ml', ml_used: '' }, med)
         : r
     );
     if (updated[updated.length - 1].id === rowId) updated = [...updated, emptyRow()];
@@ -130,6 +139,16 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
 
   const handleRemoveRow = (rowId) => {
     setRows(rows.length > 1 ? rows.filter(r => r.id !== rowId) : [emptyRow()]);
+  };
+
+  const chooseInstruction = (rowId, value) => {
+    if (value !== '__custom') {
+      handleFieldChange(rowId, 'instructions', value);
+      return;
+    }
+    setCustomRows(c => ({ ...c, [rowId]: true }));
+    handleFieldChange(rowId, 'instructions', '');
+    setTimeout(() => focusField(rowId, 'instructions'), 0);
   };
 
   const focusField = (rowId, field) => {
@@ -185,7 +204,7 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
               <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase min-w-[180px]">Medicine</th>
               <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">Dose</th>
               <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">Frequency</th>
-              <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">Instructions</th>
+              <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase min-w-[260px]">Instructions</th>
               <th className="px-2 py-1.5 text-left text-xs font-medium text-gray-500 uppercase w-20">Days</th>
               {showUsage && <th className="px-2 py-1.5 text-left text-xs font-medium text-amber-700 uppercase w-28" title="Internal stock tracking only — not billed or printed">Used (ml)</th>}
               <th className="px-2 py-1.5 w-8"></th>
@@ -266,15 +285,29 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
                     />
                   </td>
                   <td className="px-2 py-1.5 align-top">
-                    <input
-                      type="text"
-                      value={row.instructions}
-                      onChange={e => handleFieldChange(row.id, 'instructions', e.target.value)}
-                      onKeyDown={advanceWithinRow(row.id, 'instructions')}
-                      ref={el => { fieldRefs.current[`${row.id}_instructions`] = el; }}
-                      placeholder="e.g. with hot water"
-                      className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-teal-500 outline-none"
-                    />
+                    {(row.med_form || medicineForm(row.item_name)) === 'tablet' && !customRows[row.id] && (!row.instructions || TABLET_INSTRUCTIONS.includes(row.instructions)) ? (
+                      <select
+                        value={row.instructions || ''}
+                        onChange={e => chooseInstruction(row.id, e.target.value)}
+                        onKeyDown={advanceWithinRow(row.id, 'instructions')}
+                        ref={el => { fieldRefs.current[`${row.id}_instructions`] = el; }}
+                        className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white focus:ring-2 focus:ring-teal-500 outline-none"
+                      >
+                        <option value="">Select instructions…</option>
+                        {TABLET_INSTRUCTIONS.map(t => <option key={t} value={t}>{t}</option>)}
+                        <option value="__custom">Type my own…</option>
+                      </select>
+                    ) : (
+                      <textarea
+                        rows={(row.instructions || '').length > 40 ? 3 : 1}
+                        value={row.instructions || ''}
+                        onChange={e => handleFieldChange(row.id, 'instructions', e.target.value)}
+                        onKeyDown={advanceWithinRow(row.id, 'instructions')}
+                        ref={el => { fieldRefs.current[`${row.id}_instructions`] = el; }}
+                        placeholder="e.g. with hot water"
+                        className="block w-full px-2 py-1.5 border border-gray-300 rounded text-sm resize-y focus:ring-2 focus:ring-teal-500 outline-none"
+                      />
+                    )}
                   </td>
                   <td className="px-2 py-1.5 align-top">
                     <input
