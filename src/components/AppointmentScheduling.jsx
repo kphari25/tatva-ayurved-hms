@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity } from 'lucide-react';
 import { collection, getDocs, query, where, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -12,6 +12,7 @@ import DurationSelect from './DurationSelect';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
 import TherapistLiveBoard from './TherapistLiveBoard';
+import TodayAppointmentsModal from './TodayAppointmentsModal';
 import { durationOf } from '../lib/appointmentDuration';
 
 const STATUS_OPTIONS = ['scheduled', 'in-progress', 'completed', 'cancelled'];
@@ -730,6 +731,8 @@ const AppointmentScheduling = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [showToday, setShowToday] = useState(false);
+  const closeToday = useCallback(() => setShowToday(false), []);
   const [editingAppointment, setEditingAppointment] = useState(null);
   const [outcomeRangeMode, setOutcomeRangeMode] = useState('month');
   const [outcomeCustomStart, setOutcomeCustomStart] = useState('');
@@ -955,10 +958,10 @@ const AppointmentScheduling = () => {
           {/* View toggle */}
           <div className="flex bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm">
             <button
-              onClick={() => setView('daily')}
+              onClick={() => { setView('daily'); setSelectedDate(todayISO()); setShowToday(true); }}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors ${view === 'daily' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
             >
-              <List className="w-4 h-4" /> Daily
+              <List className="w-4 h-4" /> Today
             </button>
             <button
               onClick={() => setView('live')}
@@ -1293,6 +1296,10 @@ const AppointmentScheduling = () => {
             </div>
           </div>
         </>
+      )}
+
+      {showToday && (
+        <TodayAppointmentsModal therapists={therapists} doctors={doctors} statusStyles={STATUS_STYLES} onClose={closeToday} />
       )}
 
       {showModal && (
