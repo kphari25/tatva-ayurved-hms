@@ -4,7 +4,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { hasPack, liquidStockLabel, mlValue, sellPerMl } from '../lib/liquidUsage';
-import { medicineForm, nextInstructions, TABLET_INSTRUCTIONS } from '../lib/medicineInstructions';
+import { medicineForm, nextInstructions, STANDARD_INSTRUCTIONS } from '../lib/medicineInstructions';
 
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
@@ -38,7 +38,7 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
   const [loadingInventory, setLoadingInventory] = useState(true);
   const [openDropdown, setOpenDropdown] = useState(null);
   const [dropdownRect, setDropdownRect] = useState(null);
-  // Tablet rows where "Type my own" was chosen instead of a standard option.
+  // Rows where "Type my own" was chosen instead of a standard option.
   const [customRows, setCustomRows] = useState({});
   const containerRef = useRef(null);
   const dropdownRef = useRef(null);
@@ -214,6 +214,11 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
             {rows.map((row, i) => {
               const status = stockLabel(inventory.find(m => m.item_code && m.item_code === row.item_code));
               const rowSuggestions = getSuggestions(row.item_name);
+              // A drop-down only where there is a choice, and only while the
+              // field holds nothing the user wrote themselves.
+              const options = STANDARD_INSTRUCTIONS[row.med_form || medicineForm(row.item_name)]?.options || [];
+              const chosen = options.find(o => o.text === row.instructions);
+              const showSelect = options.length > 1 && !customRows[row.id] && (!row.instructions || chosen);
               return (
                 <tr key={row.id}>
                   <td className="px-2 py-1.5 text-gray-400 align-top pt-2.5">{i + 1}</td>
@@ -285,7 +290,8 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
                     />
                   </td>
                   <td className="px-2 py-1.5 align-top">
-                    {(row.med_form || medicineForm(row.item_name)) === 'tablet' && !customRows[row.id] && (!row.instructions || TABLET_INSTRUCTIONS.includes(row.instructions)) ? (
+                    {showSelect ? (
+                      <>
                       <select
                         value={row.instructions || ''}
                         onChange={e => chooseInstruction(row.id, e.target.value)}
@@ -294,9 +300,13 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
                         className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white focus:ring-2 focus:ring-teal-500 outline-none"
                       >
                         <option value="">Select instructions…</option>
-                        {TABLET_INSTRUCTIONS.map(t => <option key={t} value={t}>{t}</option>)}
+                        {options.map(o => <option key={o.text} value={o.text}>{o.label}</option>)}
                         <option value="__custom">Type my own…</option>
                       </select>
+                      {chosen && chosen.label !== chosen.text && (
+                        <span className="block text-[11px] text-gray-500 mt-0.5">{chosen.text}</span>
+                      )}
+                      </>
                     ) : (
                       <textarea
                         rows={(row.instructions || '').length > 40 ? 3 : 1}
