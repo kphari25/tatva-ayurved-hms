@@ -12,10 +12,10 @@ import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import PatientRegistrationNew from './PatientRegistrationNew';
-import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
-import TherapyRoomSelect from './TherapyRoomSelect';
-import { useDayAppointments } from '../lib/useDayAppointments';
-import { bookingConflict, needsTherapyRoom, sameSlot, bookingsOf, minutesOfDay, therapistIdsOf } from '../lib/therapyAvailability';
+import SessionPlanner from './SessionPlanner';
+import { useSessionPlanner } from '../lib/useSessionPlanner';
+import { createAppointments } from '../lib/createAppointments';
+import { bookingsOf, minutesOfDay, therapistIdsOf } from '../lib/therapyAvailability';
 import DurationSelect from './DurationSelect';
 import { durationOf, fmtClock } from '../lib/appointmentDuration';
 import { billDue } from '../lib/payments';
@@ -160,7 +160,9 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
   });
   const [error, setError] = useState('');
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
-  const day = useDayAppointments(formData.date);
+  // Date, time, therapists and room are kept per day by the planner.
+  const planner = useSessionPlanner(() => [formData]);
+  const base = { ...formData, patient_id: appointment?.patient_id };
 
   useEffect(() => {
     if (formData.type !== 'IP') return;
@@ -206,17 +208,13 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
       onPickExistingPatient(p, {
         calledInDate: formData.calledInDate,
         calledInTime: formData.calledInTime,
-        date: formData.date,
-        time: formData.time,
+        sessions: planner.sessions,
         type: formData.type,
         duration_minutes: formData.duration_minutes,
         doctorId: formData.doctorId,
         doctorName: formData.doctorName,
-        therapistIds: formData.therapistIds,
-        therapistNames: formData.therapistNames,
         roomNumber: formData.roomNumber,
         roomType: formData.roomType,
-        therapyRoom: formData.therapyRoom,
         sendWhatsApp: formData.sendWhatsApp,
         sendDoctorWhatsApp: formData.sendDoctorWhatsApp,
       });
@@ -232,17 +230,10 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     });
   };
 
-  const handleToggleTherapist = (t) => setFormData(f => toggleTherapistInFields(f, t));
-
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!formData.patient.trim() || !formData.date || !formData.time) {
+    if (!formData.patient.trim()) {
       setError('Patient name, date and time are required.');
-      return;
-    }
-    const dateError = bookingDateError(formData.date, appointment?.date);
-    if (dateError) {
-      setError(dateError);
       return;
     }
     if (!formData.calledInDate || !formData.calledInTime) {
@@ -257,19 +248,20 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
       setError('Choose a doctor who has a phone number on file to send them a WhatsApp.');
       return;
     }
-    const booking = { ...formData, therapyRoom: needsTherapyRoom(formData) ? formData.therapyRoom : '' };
-    if (!sameSlot(booking, appointment) && appointment?.status !== 'cancelled') {
-      if (!day.loaded) {
-        setError('Still checking therapist and room availability. Please try again in a moment.');
-        return;
-      }
-      const conflict = bookingConflict(booking, day.appointments, appointment?.id);
-      if (conflict) {
-        setError(conflict);
-        return;
-      }
+    if (formData.type === 'IP' && planner.sessions.length > 1) {
+      setError('An IP admission is booked for one day. Remove the extra days.');
+      return;
     }
-    onSave(booking);
+    const { error: problem, bookings } = planner.build(base, {
+      excludeId: appointment?.id,
+      original: appointment,
+      dateError: (date) => bookingDateError(date, appointment?.date),
+    });
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    onSave(bookings);
   };
 
   return (
@@ -348,28 +340,6 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Date</label>
-              <input
-                type="date"
-                value={formData.date}
-                min={appointment?.date && appointment.date < getBookingWindow().min ? appointment.date : getBookingWindow().min}
-                max={getBookingWindow().max}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Time</label>
-              <input
-                type="time"
-                value={formData.time}
-                onChange={(e) => setFormData({ ...formData, time: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Type</label>
             <select
@@ -402,11 +372,17 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               ))}
             </select>
           </div>
-          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} fields={formData} day={day} excludeId={appointment?.id} />
           <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
-          {needsTherapyRoom(formData) && (
-            <TherapyRoomSelect fields={formData} day={day} excludeId={appointment?.id} onChange={(room) => setFormData(f => ({ ...f, therapyRoom: room }))} />
-          )}
+          <SessionPlanner
+            planner={planner}
+            base={base}
+            therapists={therapists}
+            excludeId={appointment?.id}
+            original={appointment}
+            allowMultiple={!isEditMode && formData.type !== 'IP'}
+            dateMin={appointment?.date && appointment.date < getBookingWindow().min ? appointment.date : getBookingWindow().min}
+            dateMax={getBookingWindow().max}
+          />
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -443,7 +419,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               disabled={saving}
               className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              {saving ? 'Saving...' : isEditMode ? 'Save Changes' : 'Save Appointment'}
+              {saving ? 'Saving...' : isEditMode ? 'Save Changes' : planner.sessions.length > 1 ? `Save ${planner.sessions.length} Appointments` : 'Save Appointment'}
             </button>
           </div>
         </form>
@@ -471,24 +447,21 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
   const [fields, setFields] = useState({
     calledInDate: initialFields?.calledInDate || toDateStr(new Date()),
     calledInTime: initialFields?.calledInTime || toTimeStr(new Date()),
-    date: initialFields?.date || toDateStr(new Date()),
-    time: initialFields?.time || '',
     type: initialFields?.type || '',
     duration_minutes: initialFields?.duration_minutes || '',
     doctorId: initialFields?.doctorId || '',
     doctorName: initialFields?.doctorName || '',
-    therapistIds: initialFields?.therapistIds || [],
-    therapistNames: initialFields?.therapistNames || [],
     roomNumber: initialFields?.roomNumber || '',
     roomType: initialFields?.roomType || '',
-    therapyRoom: initialFields?.therapyRoom || '',
     sendWhatsApp: initialFields?.sendWhatsApp || false,
     sendDoctorWhatsApp: initialFields?.sendDoctorWhatsApp || false,
   });
   const [error, setError] = useState('');
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   const isIP = fields.type === 'IP' || patient?.patient_type === 'IP';
-  const day = useDayAppointments(fields.date);
+  const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim();
+  const planner = useSessionPlanner(() => initialFields?.sessions || [{ date: toDateStr(new Date()) }]);
+  const base = { ...fields, patient: patientName, patient_id: patient?.firebaseId || patient?.id };
 
   useEffect(() => {
     if (!isIP) return;
@@ -500,19 +473,8 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
     setFields(f => ({ ...f, doctorId: selected ? selected.id : '', doctorName: selected ? selected.name : '' }));
   };
 
-  const handleToggleTherapist = (t) => setFields(f => toggleTherapistInFields(f, t));
-
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!fields.date || !fields.time) {
-      setError('Date and time are required.');
-      return;
-    }
-    const dateError = bookingDateError(fields.date);
-    if (dateError) {
-      setError(dateError);
-      return;
-    }
     if (fields.sendDoctorWhatsApp && !doctorPhoneFor(doctors, fields.doctorId)) {
       setError('Choose a doctor who has a phone number on file to send them a WhatsApp.');
       return;
@@ -521,20 +483,17 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
       setError('Called-in date and time are required.');
       return;
     }
-    const booking = { ...fields, therapyRoom: needsTherapyRoom(fields) ? fields.therapyRoom : '' };
-    if (!day.loaded) {
-      setError('Still checking therapist and room availability. Please try again in a moment.');
+    if (fields.type === 'IP' && planner.sessions.length > 1) {
+      setError('An IP admission is booked for one day. Remove the extra days.');
       return;
     }
-    const conflict = bookingConflict(booking, day.appointments);
-    if (conflict) {
-      setError(conflict);
+    const { error: problem, bookings } = planner.build(base, { dateError: bookingDateError });
+    if (problem) {
+      setError(problem);
       return;
     }
-    onConfirm(booking);
+    onConfirm(bookings);
   };
-
-  const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim();
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -572,28 +531,6 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Date</label>
-              <input
-                type="date"
-                value={fields.date}
-                min={getBookingWindow().min}
-                max={getBookingWindow().max}
-                onChange={(e) => setFields({ ...fields, date: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Time</label>
-              <input
-                type="time"
-                value={fields.time}
-                onChange={(e) => setFields({ ...fields, time: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Type</label>
             <select
@@ -626,11 +563,15 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               ))}
             </select>
           </div>
-          <TherapistMultiSelect therapists={therapists} selectedIds={fields.therapistIds} onToggle={handleToggleTherapist} fields={fields} day={day} />
           <DurationSelect value={fields.duration_minutes} type={fields.type} onChange={(m) => setFields(f => ({ ...f, duration_minutes: m }))} />
-          {needsTherapyRoom(fields) && (
-            <TherapyRoomSelect fields={fields} day={day} onChange={(room) => setFields(f => ({ ...f, therapyRoom: room }))} />
-          )}
+          <SessionPlanner
+            planner={planner}
+            base={base}
+            therapists={therapists}
+            allowMultiple={fields.type !== 'IP'}
+            dateMin={getBookingWindow().min}
+            dateMax={getBookingWindow().max}
+          />
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"
@@ -667,7 +608,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               disabled={saving}
               className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              {saving ? 'Booking...' : 'Book Appointment'}
+              {saving ? 'Booking...' : planner.sessions.length > 1 ? `Book ${planner.sessions.length} Appointments` : 'Book Appointment'}
             </button>
           </div>
         </form>
@@ -1298,7 +1239,9 @@ const Dashboard = () => {
     return leadRef.id;
   };
 
-  const saveAppointment = async (formData) => {
+  // `bookings` is one entry per day; an edit always has exactly one.
+  const saveAppointment = async (bookings) => {
+    const formData = bookings[0];
     const isEditMode = !!editingAppointment;
     try {
       setSavingAppointment(true);
@@ -1334,7 +1277,8 @@ const Dashboard = () => {
           }
         }
       } else {
-        const apptRef = await addDoc(collection(db, 'appointments'), {
+        const createdAt = new Date().toISOString();
+        const [apptRef, ...laterRefs] = await createAppointments(bookings.map(formData => ({
           patient: formData.patient,
           phone: formData.phone || '',
           called_in_date: formData.calledInDate || '',
@@ -1352,11 +1296,13 @@ const Dashboard = () => {
           room_number: formData.type === 'IP' ? (formData.roomNumber || '') : '',
           room_type: formData.type === 'IP' ? (formData.roomType || '') : '',
           therapy_room: formData.therapyRoom || '',
-          createdAt: new Date().toISOString()
-        });
+          createdAt
+        })));
 
+        // One phone call is one lead, however many days were booked.
         try {
-          await createLinkedLead(apptRef.id, { patient: formData.patient, phone: formData.phone, type: formData.type }, 'new');
+          const leadId = await createLinkedLead(apptRef.id, { patient: formData.patient, phone: formData.phone, type: formData.type }, 'new');
+          await Promise.all(laterRefs.map(ref => updateDoc(ref, { lead_id: leadId })));
         } catch (leadError) {
           console.error('⚠️ Failed to create linked lead:', leadError);
         }
@@ -1371,15 +1317,18 @@ const Dashboard = () => {
         }
       }
 
+      // One message per day; the patient's come first, then the doctor's.
       if (formData.sendWhatsApp && formData.phone) {
-        try {
-          await sendAppointmentConfirmation(formData.phone, formData.patient, formData);
-        } catch (waError) {
-          console.error('⚠️ Failed to send appointment WhatsApp:', waError);
+        for (const booking of bookings) {
+          try {
+            await sendAppointmentConfirmation(formData.phone, formData.patient, booking);
+          } catch (waError) {
+            console.error('⚠️ Failed to send appointment WhatsApp:', waError);
+          }
         }
       }
       if (formData.sendDoctorWhatsApp) {
-        sendDoctorNotice(formData.doctorId, formData.doctorName, formData.patient, '', formData);
+        bookings.forEach(booking => sendDoctorNotice(formData.doctorId, formData.doctorName, formData.patient, '', booking));
       }
 
       setShowAddAppointment(false);
@@ -1436,7 +1385,8 @@ const Dashboard = () => {
 
   // No linked lead here: unlike a brand-new name typed into the quick form,
   // this is already a registered patient.
-  const bookAppointmentForExistingPatient = async (fields) => {
+  const bookAppointmentForExistingPatient = async (bookings) => {
+    const fields = bookings?.[0];
     const p = scheduleForPatient;
     cancelScheduleForExistingPatient();
     if (!p || !fields?.date || !fields?.time) return;
@@ -1447,7 +1397,8 @@ const Dashboard = () => {
 
       const isIPBooking = fields.type === 'IP' || p.patient_type === 'IP';
 
-      await addDoc(collection(db, 'appointments'), {
+      const createdAt = new Date().toISOString();
+      await createAppointments(bookings.map(fields => ({
         patient: patientName,
         patient_id: patientId,
         phone: p.phone || '',
@@ -1466,8 +1417,8 @@ const Dashboard = () => {
         room_number: isIPBooking ? (fields.roomNumber || '') : '',
         room_type: isIPBooking ? (fields.roomType || '') : '',
         therapy_room: fields.therapyRoom || '',
-        createdAt: new Date().toISOString(),
-      });
+        createdAt,
+      })));
 
       if (fields.type === 'IP' && p.admission_status !== 'admitted' && p.admission_status !== 'pending_admission') {
         try {
@@ -1481,14 +1432,16 @@ const Dashboard = () => {
       }
 
       if (fields.sendWhatsApp && p.phone) {
-        try {
-          await sendAppointmentConfirmation(p.phone, patientName, fields);
-        } catch (waError) {
-          console.error('⚠️ Failed to send appointment WhatsApp:', waError);
+        for (const booking of bookings) {
+          try {
+            await sendAppointmentConfirmation(p.phone, patientName, booking);
+          } catch (waError) {
+            console.error('⚠️ Failed to send appointment WhatsApp:', waError);
+          }
         }
       }
       if (fields.sendDoctorWhatsApp) {
-        sendDoctorNotice(fields.doctorId, fields.doctorName, patientName, p.mrd_number || p.patient_number || '', fields);
+        bookings.forEach(booking => sendDoctorNotice(fields.doctorId, fields.doctorName, patientName, p.mrd_number || p.patient_number || '', booking));
       }
 
       await loadDashboardData();
