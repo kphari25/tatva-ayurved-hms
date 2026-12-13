@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity } from 'lucide-react';
-import { collection, getDocs, query, where, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity, Trash } from 'lucide-react';
+import { collection, getDocs, query, where, updateDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { APPOINTMENT_BUCKETS, bucketForAppointment, APPOINTMENT_TYPE_COLORS, APPOINTMENT_TYPE_OPTIONS } from '../lib/appointmentBuckets';
 import { createPendingIPPatient } from '../lib/pendingIPPatient';
@@ -13,6 +13,8 @@ import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
 import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
+import AppointmentDeletionLog from './AppointmentDeletionLog';
+import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { durationOf } from '../lib/appointmentDuration';
 
 const STATUS_OPTIONS = ['scheduled', 'in-progress', 'completed', 'cancelled'];
@@ -718,8 +720,8 @@ const MonthlyCalendarView = ({ therapists, allAppointments, calendarMonth, setCa
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-const AppointmentScheduling = () => {
-  const [view, setView] = useState('daily'); // 'daily' | 'live' | 'weekly' | 'monthly' | 'outcomes'
+const AppointmentScheduling = ({ isAdmin }) => {
+  const [view, setView] = useState('daily'); // 'daily' | 'live' | 'weekly' | 'monthly' | 'outcomes' | 'deleted' (admins)
   const [selectedDate, setSelectedDate] = useState(todayISO());
   const [calendarMonth, setCalendarMonth] = useState(new Date());
   const [weekBase, setWeekBase] = useState(todayISO());
@@ -885,7 +887,7 @@ const AppointmentScheduling = () => {
   const deleteAppointment = async (aptId) => {
     if (!window.confirm('Remove this appointment?')) return;
     try {
-      await deleteDoc(doc(db, 'appointments', aptId));
+      await deleteAppointmentWithLog(aptId, 'Scheduling');
       setAppointments(prev => prev.filter(a => a.id !== aptId));
       setAllAppointments(prev => prev.filter(a => a.id !== aptId));
     } catch (error) {
@@ -987,6 +989,14 @@ const AppointmentScheduling = () => {
             >
               <BarChart3 className="w-4 h-4" /> Outcomes
             </button>
+            {isAdmin && (
+              <button
+                onClick={() => setView('deleted')}
+                className={`flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors ${view === 'deleted' ? 'bg-red-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+              >
+                <Trash className="w-4 h-4" /> Deleted
+              </button>
+            )}
           </div>
           <button
             onClick={openAddModal}
@@ -998,6 +1008,8 @@ const AppointmentScheduling = () => {
       </div>
 
       {view === 'live' && <TherapistLiveBoard therapists={therapists} />}
+
+      {isAdmin && view === 'deleted' && <AppointmentDeletionLog />}
 
       {/* ── Weekly Grid View ── */}
       {view === 'weekly' && (

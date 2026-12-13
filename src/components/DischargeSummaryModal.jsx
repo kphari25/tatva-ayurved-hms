@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Printer, Save, Plus, Trash2, FileText, Receipt } from 'lucide-react';
 import { db } from '../lib/firebase';
-import { addDoc, updateDoc, deleteDoc, doc, getDoc, collection, getDocs, query, where } from 'firebase/firestore';
+import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
+import { addDoc, updateDoc, doc, getDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import MedicineSaleModal from './MedicineSaleModal';
 import { withDrPrefix } from '../lib/formatDoctorName';
 import { loadDoctorsList, findDoctorInfo } from '../lib/doctors';
@@ -1058,7 +1059,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
         // Follow-up was cleared on this save — remove the now-stale
         // appointment instead of leaving an orphan sitting in Scheduling.
         try {
-          await deleteDoc(doc(db, 'appointments', followUpAppointmentId));
+          await deleteAppointmentWithLog(followUpAppointmentId, 'Discharge summary (follow-up removed)');
           appointmentAction = 'removed';
         } catch (apptErr) {
           console.error('Error removing stale follow-up appointment:', apptErr);

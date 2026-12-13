@@ -2,13 +2,14 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Calendar, Users, Bed, LogOut, IndianRupee, Clock, Phone, AlertCircle, TrendingUp, Activity, CheckCircle, XCircle, Trash2, Plus, X, Pencil, Search, MessageCircle } from 'lucide-react';
 import { appointmentMessage, appointmentTemplate, doctorAppointmentMessage, doctorAppointmentTemplate } from '../lib/whatsapp';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
-import { collection, getDocs, getDoc, query, where, orderBy, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from 'firebase/firestore';
+import { collection, getDocs, getDoc, query, where, orderBy, addDoc, updateDoc, doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { formatDateOnly, addDaysToDateString, daysSince } from '../lib/formatDate';
 import { APPOINTMENT_BUCKETS, bucketForAppointment, APPOINTMENT_TYPE_COLORS, colorForAppointment, APPOINTMENT_TYPE_OPTIONS } from '../lib/appointmentBuckets';
 import { createPendingIPPatient } from '../lib/pendingIPPatient';
 import { withDrPrefix } from '../lib/formatDoctorName';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
+import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import PatientRegistrationNew from './PatientRegistrationNew';
@@ -1208,7 +1209,7 @@ const Dashboard = () => {
   const deleteAppointment = async (aptId) => {
     if (!window.confirm('Remove this appointment?')) return;
     try {
-      await deleteDoc(doc(db, 'appointments', aptId));
+      await deleteAppointmentWithLog(aptId, 'Dashboard');
       // onSnapshot listener will update todayAppointments automatically
     } catch (error) {
       console.error('Error deleting appointment:', error);
