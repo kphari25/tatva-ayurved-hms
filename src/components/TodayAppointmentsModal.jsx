@@ -2,14 +2,14 @@ import { useEffect } from 'react';
 import { X, Calendar } from 'lucide-react';
 import { useDayAppointments } from '../lib/useDayAppointments';
 import { localDate, spanLabel, therapistIdsOf } from '../lib/therapyAvailability';
-import { durationOf, toMinutes } from '../lib/appointmentDuration';
+import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
 import { colorForAppointment } from '../lib/appointmentBuckets';
-import { doctorWithDesignation } from '../lib/doctors';
 
-const timeLabel = (apt) => {
-  const start = toMinutes(apt.time);
-  return start === null ? 'No time' : spanLabel({ start, end: start + durationOf(apt) });
-};
+const NO_ROOM = 'No therapy room';
+const HOUR_WIDTH = 110; // px; narrower screens scroll sideways
+const LABEL_WIDTH = 110;
+const LANE_HEIGHT = 124;
+const MIN_BLOCK = 60; // minutes; shorter ones are drawn this wide so they stay readable
 
 const therapistNamesOf = (apt, therapists) => {
   if (apt.therapistNames?.length) return apt.therapistNames.join(', ');
@@ -22,9 +22,23 @@ const statusLabel = (status) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-// Today's appointments in one large, easy-to-read list, earliest first. Stays
-// up to date while open.
-const TodayAppointmentsModal = ({ therapists, doctors, statusStyles, onClose }) => {
+// Appointments that overlap in time are stacked in separate lanes.
+// "7:00–8:00"; the hour headings already say AM or PM.
+const shortSpan = ({ start, end }) => `${fmtClock(start).slice(0, -3)}–${fmtClock(end).slice(0, -3)}`;
+
+const toLanes = (items) => {
+  const lanes = [];
+  [...items].sort((a, b) => a.start - b.start || a.end - b.end).forEach(item => {
+    const lane = lanes.find(l => l[l.length - 1].drawnEnd <= item.start);
+    if (lane) lane.push(item);
+    else lanes.push([item]);
+  });
+  return lanes;
+};
+
+// Today's appointments on one left-to-right timeline, a row per therapy room.
+// Clicking anywhere closes it. Stays up to date while open.
+const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
   const today = localDate();
   const { appointments, loaded } = useDayAppointments(today);
 
@@ -34,13 +48,32 @@ const TodayAppointmentsModal = ({ therapists, doctors, statusStyles, onClose }) 
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const rows = [...appointments].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const cancelled = rows.filter(a => a.status === 'cancelled').length;
-  const active = rows.length - cancelled;
+  const cancelled = appointments.filter(a => a.status === 'cancelled').length;
+  const active = appointments.length - cancelled;
+
+  const timed = [];
+  const untimed = [];
+  appointments.forEach(apt => {
+    const start = toMinutes(apt.time);
+    if (start === null) untimed.push(apt);
+    else {
+      const end = start + durationOf(apt);
+      timed.push({ apt, start, end, drawnEnd: Math.max(end, start + MIN_BLOCK) });
+    }
+  });
+
+  // Whole hours from the first appointment to the last, at least six wide.
+  const from = timed.length ? Math.floor(Math.min(...timed.map(i => i.start)) / 60) * 60 : 0;
+  const to = timed.length ? Math.max(from + 360, Math.ceil(Math.max(...timed.map(i => i.drawnEnd)) / 60) * 60) : 0;
+  const hours = Array.from({ length: (to - from) / 60 }, (_, i) => from + i * 60);
+  const percent = (mins) => `${(mins / (to - from)) * 100}%`;
+
+  const rooms = [...new Set(timed.map(i => i.apt.therapy_room || NO_ROOM))]
+    .sort((a, b) => (a === NO_ROOM) - (b === NO_ROOM) || a.localeCompare(b, undefined, { numeric: true }));
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby="today-title" className="bg-white rounded-xl shadow-2xl w-full max-w-6xl max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-3 cursor-pointer" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="today-title" className="bg-white rounded-xl shadow-2xl w-full max-h-[calc(100vh-1.5rem)] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between gap-4 px-6 py-4 bg-blue-600 shrink-0">
           <div>
             <h2 id="today-title" className="text-xl font-bold text-white">Today's Appointments</h2>
@@ -49,45 +82,79 @@ const TodayAppointmentsModal = ({ therapists, doctors, statusStyles, onClose }) 
               {loaded && ` · ${active} appointment${active === 1 ? '' : 's'}${cancelled ? ` · ${cancelled} cancelled` : ''}`}
             </p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-white hover:bg-blue-500">
-            <X className="w-6 h-6" />
-          </button>
+          <div className="flex items-center gap-3">
+            <span className="text-blue-100 text-sm">Click anywhere to close</span>
+            <button aria-label="Close" className="p-1.5 rounded-lg text-white hover:bg-blue-500">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
         </div>
         <div className="overflow-auto min-h-0">
           {!loaded ? (
             <p className="p-10 text-center text-gray-500">Loading…</p>
-          ) : rows.length === 0 ? (
+          ) : appointments.length === 0 ? (
             <div className="p-10 text-center text-gray-500">
               <Calendar className="w-12 h-12 text-gray-300 mx-auto mb-2" />
               <p>No appointments scheduled for today</p>
             </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 sticky top-0">
-                <tr className="text-left text-gray-500">
-                  {['Time', 'Patient', 'Type', 'Doctor', 'Therapist', 'Therapy Room', 'Status'].map(h => (
-                    <th key={h} className="px-4 py-3 font-medium">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(apt => (
-                  <tr key={apt.id} className={`border-t border-gray-100 ${apt.status === 'cancelled' ? 'opacity-50 line-through' : 'even:bg-gray-50/60'}`}>
-                    <td className={`px-4 py-3 font-bold whitespace-nowrap border-l-4 ${colorForAppointment(apt).border}`}>{timeLabel(apt)}</td>
-                    <td className="px-4 py-3 font-semibold text-gray-900">{apt.patient}</td>
-                    <td className="px-4 py-3 text-gray-600">{apt.type || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600">{apt.doctorName ? doctorWithDesignation(doctors, apt.doctorName) : '—'}</td>
-                    <td className="px-4 py-3 text-gray-600">{therapistNamesOf(apt, therapists) || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{apt.therapy_room || '—'}</td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${statusStyles[apt.status] || statusStyles.scheduled}`}>
-                        {statusLabel(apt.status)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              {timed.length > 0 && (
+                <div style={{ minWidth: LABEL_WIDTH + hours.length * HOUR_WIDTH }}>
+                  <div className="flex sticky top-0 z-20 bg-gray-50 border-b border-gray-200">
+                    <div className="sticky left-0 bg-gray-50 shrink-0 border-r border-gray-200" style={{ width: LABEL_WIDTH }} />
+                    <div className="flex flex-1">
+                      {hours.map(h => (
+                        <div key={h} className="flex-1 px-2 py-2 text-sm font-semibold text-gray-600 border-l border-gray-200 first:border-l-0">
+                          {fmtClock(h).replace(':00', '')}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {rooms.map(room => {
+                    const lanes = toLanes(timed.filter(i => (i.apt.therapy_room || NO_ROOM) === room));
+                    return (
+                      <div key={room} className="flex border-b border-gray-200">
+                        <div className="sticky left-0 z-10 bg-white shrink-0 px-4 py-3 text-sm font-bold text-gray-800 border-r border-gray-200" style={{ width: LABEL_WIDTH }}>
+                          {room}
+                        </div>
+                        <div className="relative flex-1" style={{ height: lanes.length * LANE_HEIGHT }}>
+                          {hours.map(h => (
+                            <div key={h} className="absolute inset-y-0 border-l border-gray-100" style={{ left: percent(h - from) }} />
+                          ))}
+                          {lanes.map((lane, laneIndex) => lane.map(({ apt, start, end, drawnEnd }) => {
+                            const color = colorForAppointment(apt);
+                            const isCancelled = apt.status === 'cancelled';
+                            const people = [apt.doctorName, therapistNamesOf(apt, therapists)].filter(Boolean);
+                            return (
+                              <div
+                                key={apt.id}
+                                title={[apt.patient, spanLabel({ start, end }), apt.type, ...people, statusLabel(apt.status)].filter(Boolean).join('\n')}
+                                className={`absolute rounded-lg border border-gray-200 border-l-4 ${color.border} ${color.bg} px-2 py-1 overflow-hidden text-xs leading-4 ${isCancelled ? 'opacity-50 line-through' : ''}`}
+                                style={{ left: percent(start - from), width: `calc(${percent(drawnEnd - start)} - 3px)`, top: laneIndex * LANE_HEIGHT + 4, height: LANE_HEIGHT - 8 }}
+                              >
+                                <p className={`font-bold truncate ${color.time}`}>{shortSpan({ start, end })}</p>
+                                <p className="font-semibold text-gray-900 line-clamp-2 break-words">{apt.patient}</p>
+                                {apt.doctorName && <p className="text-teal-700 truncate">{apt.doctorName}</p>}
+                                <p className="text-purple-700 truncate">{therapistNamesOf(apt, therapists)}</p>
+                                <span className={`inline-block px-1.5 rounded-full font-semibold whitespace-nowrap ${statusStyles[apt.status] || statusStyles.scheduled}`}>
+                                  {statusLabel(apt.status)}
+                                </span>
+                              </div>
+                            );
+                          }))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {untimed.length > 0 && (
+                <p className="px-4 py-3 text-sm text-gray-600">
+                  <span className="font-bold">No time set:</span> {untimed.map(a => a.patient).join(', ')}
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>
