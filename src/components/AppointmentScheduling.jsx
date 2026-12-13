@@ -1299,7 +1299,7 @@ const AppointmentScheduling = () => {
       )}
 
       {showToday && (
-        <TodayAppointmentsModal therapists={therapists} doctors={doctors} statusStyles={STATUS_STYLES} onClose={closeToday} />
+        <TodayAppointmentsModal therapists={therapists} statusStyles={STATUS_STYLES} onClose={closeToday} />
       )}
 
       {showModal && (
