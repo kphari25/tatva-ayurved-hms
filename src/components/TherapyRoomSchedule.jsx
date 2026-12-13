@@ -2,12 +2,8 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { THERAPY_ROOMS } from '../lib/rooms';
 import { useDayAppointments } from '../lib/useDayAppointments';
-import { bookingsOf, freeWindows, localDate, minutesOfDay, spanLabel } from '../lib/therapyAvailability';
+import { DAY_START, DAY_END, bookingsOf, freeWindows, localDate, minutesOfDay, spanLabel } from '../lib/therapyAvailability';
 import { fmtClock } from '../lib/appointmentDuration';
-
-// Hours over which free time is listed.
-const DAY_START = 8 * 60;
-const DAY_END = 19 * 60;
 
 // The therapy rooms on one day: who has each room when, and when it is free.
 const TherapyRoomSchedule = ({ floor }) => {

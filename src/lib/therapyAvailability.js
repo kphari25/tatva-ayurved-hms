@@ -138,10 +138,31 @@ export const sessionProblem = (base, sessions, index, appointments, { excludeId,
   return bookingConflict(booking, appointments, excludeId, now);
 };
 
-// Clinic hours offered as time slots.
-export const DAY_START = 8 * 60;
-export const DAY_END = 19 * 60;
-const SLOT_STEP = 30;
+// Therapy hours. Time slots are offered on the hour within them.
+export const DAY_START = 7 * 60;
+export const DAY_END = 18 * 60;
+const SLOT_STEP = 60;
+
+const listOf = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0]);
+
+// A therapy session needs a doctor, a therapist and a therapy room, within
+// therapy hours. The message saying what is wrong, else ''. A saved appointment
+// whose slot and doctor are left as they were is not held to this.
+export const therapyRequirement = (booking, original) => {
+  if (!needsTherapyRoom(booking) || booking.status === 'cancelled') return '';
+  if (sameSlot(booking, original) && (booking.doctorId || '') === (original.doctorId || '')) return '';
+  const missing = [
+    !booking.doctorId && 'doctor',
+    !booking.therapistIds?.length && 'therapist',
+    !booking.therapyRoom && 'therapy room',
+  ].filter(Boolean);
+  if (missing.length) return `Select ${listOf(missing)} before saving.`;
+  const slot = slotOf(booking);
+  if (slot && (slot.start < DAY_START || slot.end > DAY_END)) {
+    return `Therapy sessions run from ${fmtClock(DAY_START)} to ${fmtClock(DAY_END)}.`;
+  }
+  return '';
+};
 
 const clockValue = (mins) => `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
 

@@ -133,6 +133,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    e.currentTarget.scrollTop = 0; // so an error at the top is seen
     if (!formData.patient.trim()) {
       setError('Patient name, date, and time are required.');
       return;
