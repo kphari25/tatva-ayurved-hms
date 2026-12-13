@@ -26,3 +26,32 @@ export const useDayAppointments = (date) => {
   const loaded = !!date && data.date === date;
   return { appointments: loaded ? data.appointments : [], loaded, now };
 };
+
+// The same, for several dates at once (a booking spread over several days).
+// Firestore allows at most 30 dates in one query.
+export const useDaysAppointments = (dates) => {
+  const key = [...new Set(dates.filter(Boolean))].sort().join(',');
+  const [data, setData] = useState({ dates: [], appointments: [] });
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!key) return undefined;
+    const wanted = key.split(',');
+    return onSnapshot(
+      query(collection(db, 'appointments'), where('date', 'in', wanted)),
+      (snap) => setData({ dates: wanted, appointments: snap.docs.map(d => ({ id: d.id, ...d.data() })) }),
+      (err) => console.error('Error loading appointments for availability:', err)
+    );
+  }, [key]);
+
+  // One date's view, in the shape useDayAppointments returns.
+  return (date) => {
+    const loaded = data.dates.includes(date);
+    return { appointments: loaded ? data.appointments.filter(a => a.date === date) : [], loaded, now };
+  };
+};

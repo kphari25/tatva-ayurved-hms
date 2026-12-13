@@ -45,13 +45,33 @@ export const slotOf = (fields) => {
   return start === null || !fields.date ? null : { start, end: start + durationOf(fields) };
 };
 
-// An error message if the chosen therapists or therapy room are already booked
-// for the form's slot, else ''.
+const normName = (s) => (s || '').trim().toLowerCase();
+
+// Same person: by patient record where both bookings have one, else by name.
+const samePatient = (fields, booking) => {
+  const id = fields.patientId || fields.patient_id;
+  if (id && booking.patient_id) return id === booking.patient_id;
+  const name = normName(fields.patient);
+  return !!name && name === normName(booking.patient);
+};
+
+// Consultations and follow-ups take up the doctor. Therapy sessions don't — one
+// doctor can oversee several at once.
+const needsDoctorInPerson = (a) => /consult|follow/i.test(a.type || '') && !therapistIdsOf(a).length;
+
+// An error message if the patient, doctor, therapists or therapy room are
+// already booked for the form's slot, else ''.
 export const bookingConflict = (fields, appointments, excludeId, now = new Date()) => {
   const slot = slotOf(fields);
   if (!slot || fields.status === 'cancelled') return '';
   const clashes = overlapping(bookingsOf(appointments, now), slot.start, slot.end, excludeId);
   const messages = [];
+  const own = clashes.find(b => samePatient(fields, b));
+  if (own) messages.push(`${fields.patient || own.patient} already has an appointment ${spanLabel(own)}.`);
+  if (fields.doctorName && needsDoctorInPerson(fields)) {
+    const clash = clashes.find(b => normName(b.doctorName) === normName(fields.doctorName) && needsDoctorInPerson(b));
+    if (clash && clash !== own) messages.push(`${fields.doctorName} is seeing ${clash.patient || 'another patient'} ${spanLabel(clash)}.`);
+  }
   (fields.therapistIds || []).forEach((id, i) => {
     const clash = clashes.find(b => therapistIdsOf(b).includes(id));
     if (clash) messages.push(`${fields.therapistNames?.[i] || 'Therapist'} is busy ${spanLabel(clash)} with ${clash.patient || 'another patient'}.`);
@@ -86,3 +106,74 @@ export const freeWindows = (bookings, from, to) => {
 // A therapy room is offered for Therapy appointments, and for any other booking
 // that has a therapist (IP / OP / PNC therapy sessions).
 export const needsTherapyRoom = (fields) => fields.type === 'Therapy' || fields.therapistIds?.length > 0;
+
+// ── Booking one or several days at once ─────────────────────────────────────
+// A "session" is one day of a booking: { date, time, therapistIds,
+// therapistNames, therapyRoom }. `base` holds what all days share (patient,
+// type, duration, doctor).
+
+export const bookingFor = (base, session) => {
+  const booking = { ...base, ...session };
+  return { ...booking, therapyRoom: needsTherapyRoom(booking) ? booking.therapyRoom || '' : '' };
+};
+
+// The other day of this same booking that overlaps session `index`, as its
+// number (1-based), or 0.
+const ownOverlap = (base, sessions, index) => {
+  const slot = slotOf({ ...base, ...sessions[index] });
+  if (!slot) return 0;
+  return sessions.findIndex((other, i) => {
+    if (i === index || other.date !== sessions[index].date) return false;
+    const s = slotOf({ ...base, ...other });
+    return !!s && s.start < slot.end && s.end > slot.start;
+  }) + 1;
+};
+
+// Why session `index` can't be booked, else ''.
+export const sessionProblem = (base, sessions, index, appointments, { excludeId, original, now = new Date() } = {}) => {
+  const booking = bookingFor(base, sessions[index]);
+  const twin = ownOverlap(base, sessions, index);
+  if (twin) return `Overlaps day ${twin} of this booking.`;
+  if (sameSlot(booking, original)) return '';
+  return bookingConflict(booking, appointments, excludeId, now);
+};
+
+// Clinic hours offered as time slots.
+export const DAY_START = 8 * 60;
+export const DAY_END = 19 * 60;
+const SLOT_STEP = 30;
+
+const clockValue = (mins) => `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
+
+// Every start time of the day for session `index`, each with the reason it
+// can't be taken ('' when free). Chosen therapists and room must be free; a
+// Therapy booking with none chosen also needs at least one of each free.
+export const slotOptions = (base, sessions, index, appointments, { therapistIds = [], roomNames = [], excludeId, now = new Date() } = {}) => {
+  const session = sessions[index];
+  if (!session.date || session.date < localDate(now)) return [];
+  const isToday = session.date === localDate(now);
+  const bookings = bookingsOf(appointments, now);
+  const duration = durationOf(base);
+  const options = [];
+  for (let start = DAY_START; start + duration <= DAY_END; start += SLOT_STEP) {
+    const time = clockValue(start);
+    const trial = sessions.map((s, i) => (i === index ? { ...s, time } : s));
+    const booking = bookingFor(base, trial[index]);
+    let reason = isToday && start < minutesOfDay(now) ? 'Already past.' : '';
+    if (!reason) {
+      const twin = ownOverlap(base, trial, index);
+      reason = twin ? `Overlaps day ${twin} of this booking.` : bookingConflict(booking, appointments, excludeId, now);
+    }
+    if (!reason && booking.type === 'Therapy') {
+      const taken = overlapping(bookings, start, start + duration, excludeId);
+      const busy = new Set(taken.flatMap(therapistIdsOf));
+      if (!booking.therapistIds?.length && therapistIds.length && therapistIds.every(id => busy.has(id))) {
+        reason = 'All therapists are busy.';
+      } else if (!booking.therapyRoom && roomNames.length && roomNames.every(r => taken.some(b => b.therapy_room === r))) {
+        reason = 'All therapy rooms are booked.';
+      }
+    }
+    options.push({ time, start, reason });
+  }
+  return options;
+};

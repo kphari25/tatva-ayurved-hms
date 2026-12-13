@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { UserPlus, Save, X, Receipt, CheckCircle, FileText, UserCheck, MessageCircle } from 'lucide-react';
 import { welcomeMessage, registrationTemplate } from '../lib/whatsapp';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
-import { collection, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { sendWelcomeSMS } from '../lib/sms';
 import { daysSince, todayLocalDateStr } from '../lib/formatDate';
@@ -202,7 +202,17 @@ const PatientRegistrationNew = ({ patient, prefillData, onClose, onSuccess, retu
       // from — it's done its job of getting the caller's details here.
       if (!isEditMode && prefillData?.appointmentId) {
         try {
-          await deleteDoc(doc(db, 'appointments', prefillData.appointmentId));
+          const apptRef = doc(db, 'appointments', prefillData.appointmentId);
+          // Other days booked in the same call now belong to this patient, so
+          // they check in as them instead of being registered a second time.
+          const seriesId = (await getDoc(apptRef)).data()?.series_id;
+          if (seriesId) {
+            const series = await getDocs(query(collection(db, 'appointments'), where('series_id', '==', seriesId)));
+            await Promise.all(series.docs
+              .filter(d => d.id !== apptRef.id && !d.data().patient_id)
+              .map(d => updateDoc(d.ref, { patient_id: docRef.id })));
+          }
+          await deleteDoc(apptRef);
         } catch (deleteError) {
           console.error('⚠️ Failed to remove originating appointment:', deleteError);
         }

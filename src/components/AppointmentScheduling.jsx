@@ -1,18 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity } from 'lucide-react';
-import { collection, getDocs, query, where, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, getDocs, query, where, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { APPOINTMENT_BUCKETS, bucketForAppointment, APPOINTMENT_TYPE_COLORS, APPOINTMENT_TYPE_OPTIONS } from '../lib/appointmentBuckets';
 import { createPendingIPPatient } from '../lib/pendingIPPatient';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
-import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
-import TherapyRoomSelect from './TherapyRoomSelect';
-import { useDayAppointments } from '../lib/useDayAppointments';
-import { bookingConflict, needsTherapyRoom, sameSlot } from '../lib/therapyAvailability';
+import SessionPlanner from './SessionPlanner';
+import DurationSelect from './DurationSelect';
+import { useSessionPlanner } from '../lib/useSessionPlanner';
+import { createAppointments } from '../lib/createAppointments';
 import TherapistLiveBoard from './TherapistLiveBoard';
-import { DURATION_OPTIONS, durationOf } from '../lib/appointmentDuration';
+import { durationOf } from '../lib/appointmentDuration';
 
 const STATUS_OPTIONS = ['scheduled', 'in-progress', 'completed', 'cancelled'];
 
@@ -80,7 +80,8 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   const linkedPatient = formData.patientId ? patients.find(p => p.id === formData.patientId) : null;
   const isIP = formData.type === 'IP' || linkedPatient?.patient_type === 'IP';
-  const day = useDayAppointments(formData.date);
+  // Date, time, therapists and room are kept per day by the planner.
+  const planner = useSessionPlanner(() => [{ ...formData, date: formData.date || todayISO() }]);
 
   useEffect(() => {
     if (!isIP) return;
@@ -121,8 +122,6 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
     setFormData(f => ({ ...f, patient: `${p.first_name || ''} ${p.last_name || ''}`.trim(), patientId: p.id }));
   };
 
-  const handleToggleTherapist = (t) => setFormData(f => toggleTherapistInFields(f, t));
-
   const handleDoctorChange = (e) => {
     const selected = doctors.find(d => d.id === e.target.value);
     setFormData({
@@ -134,7 +133,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!formData.patient.trim() || !formData.time || !formData.date) {
+    if (!formData.patient.trim()) {
       setError('Patient name, date, and time are required.');
       return;
     }
@@ -142,19 +141,16 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
       setError('Called-in date and time are required.');
       return;
     }
-    const booking = { ...formData, therapyRoom: needsTherapyRoom(formData) ? formData.therapyRoom : '' };
-    if (!sameSlot(booking, initialData) && booking.status !== 'cancelled') {
-      if (!day.loaded) {
-        setError('Still checking therapist and room availability. Please try again in a moment.');
-        return;
-      }
-      const conflict = bookingConflict(booking, day.appointments, initialData?.id);
-      if (conflict) {
-        setError(conflict);
-        return;
-      }
+    if (formData.type === 'IP' && planner.sessions.length > 1) {
+      setError('An IP admission is booked for one day. Remove the extra days.');
+      return;
     }
-    onSave(booking);
+    const { error: problem, bookings } = planner.build(formData, { excludeId: initialData?.id, original: initialData });
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    onSave(bookings);
   };
 
   return (
@@ -228,26 +224,6 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Date</label>
-              <input
-                type="date"
-                value={formData.date}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Time</label>
-              <input
-                type="time"
-                value={formData.time}
-                onChange={(e) => setFormData({ ...formData, time: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Type</label>
             <select
@@ -297,24 +273,15 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
             </select>
           </div>
 
-          <TherapistMultiSelect therapists={therapists} selectedIds={formData.therapistIds} onToggle={handleToggleTherapist} fields={formData} day={day} excludeId={initialData?.id} />
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Duration</label>
-            <select
-              value={formData.duration_minutes || durationOf(formData)}
-              onChange={(e) => setFormData({ ...formData, duration_minutes: Number(e.target.value) })}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {DURATION_OPTIONS.map(m => (
-                <option key={m} value={m}>{m >= 60 ? `${m / 60 === Math.floor(m / 60) ? m / 60 : (m / 60).toFixed(1)} hour${m > 60 ? 's' : ''}` : `${m} min`}</option>
-              ))}
-            </select>
-            <p className="text-xs text-gray-500 mt-1">Used by the Live board to show when the therapist is busy and when they are free.</p>
-          </div>
-          {needsTherapyRoom(formData) && (
-            <TherapyRoomSelect fields={formData} day={day} excludeId={initialData?.id} onChange={(room) => setFormData(f => ({ ...f, therapyRoom: room }))} />
-          )}
+          <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
+          <SessionPlanner
+            planner={planner}
+            base={formData}
+            therapists={therapists}
+            excludeId={initialData?.id}
+            original={initialData}
+            allowMultiple={!isEditMode && formData.type !== 'IP'}
+          />
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
             <select
@@ -340,7 +307,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
               disabled={saving}
               className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              {saving ? 'Saving...' : 'Save Appointment'}
+              {saving ? 'Saving...' : planner.sessions.length > 1 ? `Save ${planner.sessions.length} Appointments` : 'Save Appointment'}
             </button>
           </div>
         </form>
@@ -835,12 +802,14 @@ const AppointmentScheduling = () => {
   const openAddModal = () => { setEditingAppointment(null); setShowModal(true); };
   const openEditModal = (apt) => { setEditingAppointment(apt); setShowModal(true); };
 
-  const saveAppointment = async (formData) => {
+  // `bookings` is one entry per day; an edit always has exactly one.
+  const saveAppointment = async (bookings) => {
+    const formData = bookings[0];
     try {
       setSaving(true);
       const linkedPatient = formData.patientId ? patients.find(p => p.id === formData.patientId) : null;
       const isIPBooking = formData.type === 'IP' || linkedPatient?.patient_type === 'IP';
-      const payload = {
+      const toPayload = (formData) => ({
         patient: formData.patient,
         called_in_date: formData.called_in_date || '',
         called_in_time: formData.called_in_time || '',
@@ -856,12 +825,16 @@ const AppointmentScheduling = () => {
         room_number: isIPBooking ? (formData.room_number || '') : '',
         room_type: isIPBooking ? (formData.room_type || '') : '',
         therapy_room: formData.therapyRoom || '',
-      };
+      });
       if (editingAppointment) {
-        await updateDoc(doc(db, 'appointments', editingAppointment.id), payload);
+        await updateDoc(doc(db, 'appointments', editingAppointment.id), toPayload(formData));
       } else {
-        if (formData.patientId) payload.patient_id = formData.patientId;
-        const newApptRef = await addDoc(collection(db, 'appointments'), { ...payload, createdAt: new Date().toISOString() });
+        const createdAt = new Date().toISOString();
+        const [newApptRef] = await createAppointments(bookings.map(b => ({
+          ...toPayload(b),
+          ...(b.patientId ? { patient_id: b.patientId } : {}),
+          createdAt,
+        })));
 
         if (formData.type === 'IP') {
           if (formData.patientId) {
@@ -892,7 +865,7 @@ const AppointmentScheduling = () => {
       setShowModal(false);
       setEditingAppointment(null);
       await loadAllAppointments();
-      if (formData.date === selectedDate) {
+      if (bookings.some(b => b.date === selectedDate)) {
         await loadAppointments();
       } else {
         setSelectedDate(formData.date);
