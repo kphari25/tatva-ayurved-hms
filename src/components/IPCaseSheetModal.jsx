@@ -199,7 +199,7 @@ const fmtDate = (d) => formatDateOnly(d);
 // Vitals, medicines, treatment, diet and notes of one log entry — shared by
 // the Vitals & Daily Log tab and the Follow up tab so both record the same.
 // `setValue` is a state setter (it's called with an updater function).
-const LogEntryFields = ({ value, setValue }) => {
+const LogEntryFields = ({ value, setValue, doctorName }) => {
   const upd = (key) => (v) => setValue(p => ({ ...p, [key]: v }));
   return (
     <>
@@ -216,6 +216,7 @@ const LogEntryFields = ({ value, setValue }) => {
       <div className="space-y-3 mb-3">
         <MedicineTable
           trackUsage
+          doctorName={doctorName}
           items={value.medicine_items}
           onChange={(items) => setValue(p => ({ ...p, medicine_items: items, medicines_given: summarizeMedicineItems(items) }))}
           label="Medicines Given"
@@ -1407,7 +1408,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
                       </p>
                     )}
 
-                    <LogEntryFields value={dailyForm} setValue={setDailyForm} />
+                    <LogEntryFields value={dailyForm} setValue={setDailyForm} doctorName={form.physician_name} />
 
                     <div className="flex gap-2">
                       <button
@@ -1484,7 +1485,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
                     <div className="grid grid-cols-3 gap-3 mb-3">
                       <Field label="Follow-up Date" type="date" value={followUpForm.date} onChange={v => setFollowUpForm(p => ({ ...p, date: v }))} />
                     </div>
-                    <LogEntryFields value={followUpForm} setValue={setFollowUpForm} />
+                    <LogEntryFields value={followUpForm} setValue={setFollowUpForm} doctorName={form.physician_name} />
                     <div className="flex gap-2">
                       <button
                         onClick={handleSaveFollowUp}

@@ -285,6 +285,7 @@ const IPDailyProgressModal = ({ patient, onClose }) => {
               </div>
               <MedicineTable
                 trackUsage
+                doctorName={patient?.assigned_doctor}
                 items={form.medicine_items}
                 onChange={(items) => setForm(f => ({ ...f, medicine_items: items, medicines_given: summarizeMedicineItems(items) }))}
                 label="Medicines Given"
