@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Pencil, Trash2, X } from 'lucide-react';
+import InstructionsInput from './InstructionsInput';
+import { medicineForm } from '../lib/medicineInstructions';
 import { hasTemplateValues, medicineKey, sameValues, templateSummary } from '../lib/medicineTemplates';
 
 const emptyForm = { id: '', medicine_name: '', dose: '', frequency: '', instructions: '', days: '' };
@@ -80,7 +82,7 @@ const MedicineTemplatesDialog = ({ doctors, templates, inventory, saveTemplate, 
               <input type="text" value={form.frequency} onChange={set('frequency')} placeholder="Frequency, e.g. BD A/F" className={`${inputClass} bg-white`} />
               <input type="number" min="0" value={form.days} onChange={set('days')} placeholder="Days" className={`${inputClass} bg-white`} />
             </div>
-            <textarea rows={2} value={form.instructions} onChange={set('instructions')} placeholder="Instructions" className={`${inputClass} bg-white resize-y`} />
+            <InstructionsInput value={form.instructions} form={medicineForm(form.medicine_name)} onChange={v => setForm(f => ({ ...f, instructions: v }))} placeholder="Instructions — pick from the list or type your own" />
             <div className="flex items-center gap-2 mt-2">
               <button type="button" onClick={handleSave} disabled={!canSave} className="px-3 py-1.5 bg-teal-600 text-white rounded text-sm font-medium hover:bg-teal-700 disabled:opacity-50">
                 {form.id ? 'Save changes' : 'Add template'}

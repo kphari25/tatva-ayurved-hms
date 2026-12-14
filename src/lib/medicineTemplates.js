@@ -2,11 +2,9 @@
 // doctor usually writes for a medicine. Stored one per document in the
 // `medicine_templates` collection. These are the pure rules; loading and saving
 // is in components/useMedicineTemplates.js.
-import { STANDARD_INSTRUCTIONS } from './medicineInstructions.js';
+import { STANDARD_TEXTS } from './medicineInstructions.js';
 
 export const TEMPLATE_FIELDS = ['dose', 'frequency', 'instructions', 'days'];
-
-const STANDARD_TEXTS = Object.values(STANDARD_INSTRUCTIONS).flatMap(k => k.options.map(o => o.text));
 
 const clean = (v) => String(v ?? '').trim();
 
