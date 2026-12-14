@@ -22,11 +22,15 @@ import { formatDateOnly, addDaysToDateString } from '../lib/formatDate';
 import { calculateBMI } from '../lib/bmi';
 import PrintSectionModal from './PrintSectionModal';
 import TreatmentHistoryButton from './TreatmentHistoryButton';
+import { FollowUpTab } from './caseSheetLog';
+import { useFollowUps } from './useFollowUps';
+import { buildFollowUpPrintHTML } from '../lib/followUps';
 
 const PRINT_SECTIONS = [
   { id: 'assessment', label: 'Initial Assessment' },
   { id: 'history', label: 'History & Examination' },
   { id: 'visits', label: 'Visit Log' },
+  { id: 'followup', label: 'Follow up' },
 ];
 
 const TAB_SEQUENCE = ['assessment', 'history'];
@@ -102,6 +106,8 @@ const emptyForm = () => ({
   dosham: '', dushyam: '', agni: '', kalam: '', srotas: '', dasavidha_other: '',
 
   investigations: '', provisional_diagnosis: '', diagnosis: '', investigation_attachments: [],
+  // Follow-up visits, same shape as the IP case sheet's follow_ups
+  follow_ups: [],
 });
 
 const emptyVisitEntry = () => ({
@@ -345,8 +351,8 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
   <tbody>${visitRows || '<tr><td colspan="7" style="text-align:center;color:#888;">No records</td></tr>'}</tbody>
 </table>`;
 
-  const availableSections = { assessment: assessmentHTML, history: historyHTML, visits: visitsHTML };
-  const orderedKeys = ['assessment', 'history', 'visits'];
+  const availableSections = { assessment: assessmentHTML, history: historyHTML, visits: visitsHTML, followup: buildFollowUpPrintHTML(rawForm.follow_ups) };
+  const orderedKeys = ['assessment', 'history', 'visits', 'followup'];
   const selectedKeys = sectionId === 'all' ? orderedKeys : orderedKeys.filter(k => k === sectionId);
   const bodyHTML = selectedKeys
     .map((k, i) => (i > 0 ? '<div class="page-break"></div>' : '') + availableSections[k])
@@ -510,7 +516,8 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
         // An unfinished new Visit Log entry (autosaved draft) lives on the
         // sheet doc but not in `form`, so the sheet's own saves can't
         // overwrite a newer draft with the copy loaded here.
-        const { visit_draft: visitDraft, ...sheet } = data;
+        const { visit_draft: visitDraft, follow_up_draft: followUpDraft, ...sheet } = data;
+        followUp.restoreDraft(followUpDraft);
         setForm(prev => ({ ...prev, ...withHistoryDates(sheet, OP_HISTORY_FIELDS, sheet.case_date) }));
         if (visitDraft?.data) {
           setVisitForm({ ...emptyVisitEntry(), ...visitDraft.data });
@@ -553,12 +560,14 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
   // save doesn't stamp a fresh creation time.
   const createdRef = useRef(null);
 
-  // Writes the sheet. Used by both the Save button and autosave.
+  // Writes the sheet. Used by both the Save button and autosave. follow_ups is
+  // left out: it's saved on its own (useFollowUps), and writing a stale copy
+  // here could undo a follow-up added while this save was in flight.
   const writeSheet = async (data) => {
     const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
     const now = new Date().toISOString();
     const createdAt = data.created_at || createdRef.current || now;
-    const { visit_draft: _vd, ...fields } = data;
+    const { follow_ups: _omit, visit_draft: _vd, follow_up_draft: _fd, ...fields } = data;
     await setDoc(doc(db, 'op_case_sheets', patientId), {
       ...fields,
       patient_id: patientId,
@@ -578,7 +587,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
     value: form,
     enabled: !loading && !!patientId,
     save: writeSheet,
-    ignoreKeys: ['bmi'],
+    ignoreKeys: ['bmi', 'follow_ups'],
   });
 
   const handleSave = async () => {
@@ -608,7 +617,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
 
   // Save anything outstanding before the sheet closes.
   const closeAfterSaving = async () => {
-    const results = await Promise.all([autosave.flush(), visitAutosave.flush()]);
+    const results = await Promise.all([autosave.flush(), visitAutosave.flush(), followUp.autosave.flush()]);
     const ok = results.every(Boolean);
     if (!ok && !window.confirm('Your latest changes could not be saved (check the connection).\n\nClose the case sheet anyway and lose them?')) return;
     onClose();
@@ -616,10 +625,10 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
 
   // Internal liquid-stock tracking (ml used) for a visit entry — a failure here
   // is reported but never blocks the entry itself from being saved.
-  const syncUsageSafely = async ({ id, date, items }) => {
+  const syncUsageSafely = async ({ id, date, items, source = 'op_visit_log' }) => {
     try {
       await syncEntryUsage({
-        id, source: 'op_visit_log', date, patient_id: patientId,
+        id, source, date, patient_id: patientId,
         patient_name: `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim(),
         mrd_number: patient?.mrd_number || patient?.patient_number || '', ip_number: patient?.ip_number || '',
       }, items || []);
@@ -770,6 +779,11 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
     }
   };
 
+  const followUp = useFollowUps({
+    sheetCollection: 'op_case_sheets', patientId, enabled: !loading && !!patientId,
+    followUps: form.follow_ups, setSheet: setForm, syncUsage: syncUsageSafely, usageSource: 'op_follow_up',
+  });
+
   const handlePrint = (sectionId = 'all') => {
     const matchedDoctor = doctors.find(d => d.name === form.physician);
     const doctorInfo = matchedDoctor ? {
@@ -791,6 +805,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
     { id: 'assessment', label: 'Initial Assessment' },
     { id: 'history', label: 'History & Examination' },
     { id: 'visits', label: `Visit Log ${visitNotes.length > 0 ? `(${visitNotes.length})` : ''}` },
+    { id: 'followup', label: `Follow up ${form.follow_ups?.length > 0 ? `(${form.follow_ups.length})` : ''}` },
   ];
 
   return (
@@ -1047,7 +1062,10 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
               {/* ── VISIT LOG ── */}
               {activeTab === 'visits' && (
                 <div className="space-y-5">
-                  <TreatmentHistoryButton patient={patient} beforeOpen={visitAutosave.flush} />
+                  <TreatmentHistoryButton
+                    patient={patient}
+                    beforeOpen={async () => (await Promise.all([visitAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
+                  />
                   <div id="visit-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingVisitId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
                     <EntryFormHeader
                       title={editingVisitId ? `Editing Entry — ${fmtDate(visitForm.date)}${visitForm.time ? ` ${fmtTime12h(visitForm.time)}` : ''}` : 'Add Visit Entry'}
@@ -1210,13 +1228,18 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                   )}
                 </div>
               )}
+
+              {/* ── FOLLOW UP ── */}
+              {activeTab === 'followup' && (
+                <FollowUpTab followUp={followUp} doctorName={form.physician} containerRef={tabContainerRef} />
+              )}
             </>
           )}
         </div>
 
         {/* Bottom bar */}
         <div className="flex-shrink-0 border-t border-gray-200 px-6 py-3 bg-gray-50 rounded-b-xl flex justify-between items-center text-sm text-gray-500">
-          <span>Everything saves automatically as you type. A new Visit Log entry stays a draft until you click Add Entry.</span>
+          <span>Everything saves automatically as you type. A new Visit Log or Follow up entry stays a draft until you click Add.</span>
           <button onClick={() => setShowPrintOptions(true)} className="flex items-center gap-1 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700">
             <Printer className="w-4 h-4" /> Print Case Sheet
           </button>

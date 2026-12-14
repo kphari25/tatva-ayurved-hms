@@ -11,12 +11,13 @@ const loadEntries = async (patientId) => {
     const snap = await getDocs(query(collection(db, name), where('patient_id', '==', patientId)));
     return snap.docs.map(d => d.data());
   };
-  const [opVisits, ipDaily, ipSheet] = await Promise.all([
+  const [opVisits, ipDaily, ipSheet, opSheet] = await Promise.all([
     logOf('op_visit_notes'),
     logOf('daily_progress'),
     getDoc(doc(db, 'ip_case_sheets', patientId)),
+    getDoc(doc(db, 'op_case_sheets', patientId)),
   ]);
-  return { opVisits, ipDaily, followUps: ipSheet.data()?.follow_ups || [] };
+  return { opVisits, ipDaily, followUps: [...(ipSheet.data()?.follow_ups || []), ...(opSheet.data()?.follow_ups || [])] };
 };
 
 // Opens the date-wise treatment list in a new window. `beforeOpen` saves

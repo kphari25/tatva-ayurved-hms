@@ -1,5 +1,5 @@
 // Date-wise list of the treatments performed for a patient, gathered from the
-// OP Visit Log, the IP Vitals & Daily Log and the IP Follow ups. Pure
+// OP Visit Log, the IP Vitals & Daily Log and the OP and IP Follow ups. Pure
 // functions only — TreatmentHistoryButton.jsx loads the entries.
 import { escapeHtml as esc } from './escapeHtml';
 import { formatDateOnly, todayLocalDateStr } from './formatDate';
