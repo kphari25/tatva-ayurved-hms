@@ -15,6 +15,8 @@ import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { fetchLatestDischargeSummary } from '../lib/dischargeSummary';
 import { addDaysToDateString, formatDateOnly } from '../lib/formatDate';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
+import { defaultDurationFor, isTherapyType, fmtClock } from '../lib/appointmentDuration';
+import { THERAPY_SLOT_STARTS, clockValue } from '../lib/therapyAvailability';
 import { getOccupiedRooms, applyReservedRoomOnAdmission } from '../lib/roomAvailability';
 import DischargeSummaryModal from './DischargeSummaryModal';
 import IPDailyProgressModal from './IPDailyProgressModal';
@@ -1148,7 +1150,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                     <label className="block text-sm font-medium text-gray-700 mb-2">Appointment Type</label>
                     <select
                       value={apptForm.appointment_type}
-                      onChange={e => setApptForm(f => ({ ...f, appointment_type: e.target.value }))}
+                      onChange={e => setApptForm(f => ({ ...f, appointment_type: e.target.value, duration_minutes: defaultDurationFor(e.target.value) }))}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none"
                     >
                       <option>Consultation</option>
@@ -1263,11 +1265,29 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                         <option value={30}>30 min</option>
                         <option value={45}>45 min</option>
                         <option value={60}>1 hour</option>
+                        <option value={75}>1 hour 15 min</option>
                         <option value={90}>1.5 hours</option>
                         <option value={120}>2 hours</option>
                       </select>
                     </div>
                   </div>
+
+                  {/* Therapy session slots */}
+                  {isTherapyType(apptForm.appointment_type) && (
+                    <div className="grid grid-cols-5 gap-1">
+                      {THERAPY_SLOT_STARTS.map(start => (
+                        <button
+                          key={start}
+                          type="button"
+                          aria-pressed={apptForm.time === clockValue(start)}
+                          onClick={() => setApptForm(f => ({ ...f, time: clockValue(start) }))}
+                          className={`text-xs rounded border px-1 py-1 ${apptForm.time === clockValue(start) ? 'bg-teal-600 border-teal-600 text-white' : 'border-gray-300 text-gray-700 hover:bg-teal-50'}`}
+                        >
+                          {fmtClock(start)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Room (IP patients only) */}
                   {appointmentPatient.patient_type === 'IP' && (

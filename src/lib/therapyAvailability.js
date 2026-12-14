@@ -1,7 +1,7 @@
 // Who (therapist) and what (therapy room) is taken at a given time. Used by the
 // booking forms, so the same person or room can't be booked twice, and by Room
 // Management. Times are minutes after midnight on the appointment's date.
-import { durationOf, toMinutes, fmtClock } from './appointmentDuration.js';
+import { SESSION_MINUTES, isTherapyType, durationOf, toMinutes, fmtClock } from './appointmentDuration.js';
 import { actualTimes } from './sessionTimes.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -138,10 +138,21 @@ export const sessionProblem = (base, sessions, index, appointments, { excludeId,
   return bookingConflict(booking, appointments, excludeId, now);
 };
 
-// Therapy hours. Time slots are offered on the hour within them.
+// Therapy hours. Therapy sessions are offered back to back from the start of the
+// day (7:00, 8:15, 9:30 …), as many whole sessions as fit; consultations and
+// follow-ups on the hour.
 export const DAY_START = 7 * 60;
-export const DAY_END = 18 * 60;
-const SLOT_STEP = 60;
+export const DAY_END = 19 * 60;
+const startsEvery = (step, length) => Array.from(
+  { length: Math.floor((DAY_END - DAY_START - length) / step) + 1 },
+  (_, i) => DAY_START + i * step,
+);
+export const THERAPY_SLOT_STARTS = startsEvery(SESSION_MINUTES, SESSION_MINUTES);
+const HOURLY_STARTS = startsEvery(60, 0);
+
+// The therapy slot a start time falls in, as an index into THERAPY_SLOT_STARTS.
+// Times outside therapy hours count towards the first or last slot.
+export const therapySlotIndex = (start) => Math.max(0, THERAPY_SLOT_STARTS.filter(s => s <= start).length - 1);
 
 const listOf = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0]);
 
@@ -164,7 +175,7 @@ export const therapyRequirement = (booking, original) => {
   return '';
 };
 
-const clockValue = (mins) => `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
+export const clockValue = (mins) => `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
 
 // Every start time of the day for session `index`, each with the reason it
 // can't be taken ('' when free). Chosen therapists and room must be free; a
@@ -175,8 +186,10 @@ export const slotOptions = (base, sessions, index, appointments, { therapistIds 
   const isToday = session.date === localDate(now);
   const bookings = bookingsOf(appointments, now);
   const duration = durationOf(base);
+  const therapy = !!session.therapistIds?.length || isTherapyType(base.type);
+  const starts = (therapy ? THERAPY_SLOT_STARTS : HOURLY_STARTS).filter(s => s + duration <= DAY_END);
   const options = [];
-  for (let start = DAY_START; start + duration <= DAY_END; start += SLOT_STEP) {
+  for (const start of starts) {
     const time = clockValue(start);
     const trial = sessions.map((s, i) => (i === index ? { ...s, time } : s));
     const booking = bookingFor(base, trial[index]);

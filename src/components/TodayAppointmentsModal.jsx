@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 import { X, Calendar } from 'lucide-react';
 import { useDayAppointments } from '../lib/useDayAppointments';
-import { localDate, spanLabel, therapistIdsOf } from '../lib/therapyAvailability';
-import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
+import { DAY_START, THERAPY_SLOT_STARTS, localDate, spanLabel, therapistIdsOf } from '../lib/therapyAvailability';
+import { SESSION_MINUTES, durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
 import { colorForAppointment } from '../lib/appointmentBuckets';
 
 const NO_ROOM = 'No therapy room';
-const HOUR_WIDTH = 110; // px; narrower screens scroll sideways
+const SLOT_WIDTH = 120; // px per session; narrower screens scroll sideways
 const LABEL_WIDTH = 110;
 const LANE_HEIGHT = 124;
 const MIN_BLOCK = 60; // minutes; shorter ones are drawn this wide so they stay readable
@@ -23,7 +23,7 @@ const statusLabel = (status) => {
 };
 
 // Appointments that overlap in time are stacked in separate lanes.
-// "7:00–8:00"; the hour headings already say AM or PM.
+// "7:00–8:15"; the slot headings already say AM or PM.
 const shortSpan = ({ start, end }) => `${fmtClock(start).slice(0, -3)}–${fmtClock(end).slice(0, -3)}`;
 
 const toLanes = (items) => {
@@ -62,10 +62,13 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
     }
   });
 
-  // Whole hours from the first appointment to the last, at least six wide.
-  const from = timed.length ? Math.floor(Math.min(...timed.map(i => i.start)) / 60) * 60 : 0;
-  const to = timed.length ? Math.max(from + 360, Math.ceil(Math.max(...timed.map(i => i.drawnEnd)) / 60) * 60) : 0;
-  const hours = Array.from({ length: (to - from) / 60 }, (_, i) => from + i * 60);
+  // One column per therapy session slot of the day, with more added on the same
+  // spacing if an appointment falls outside them.
+  const first = Math.min(0, ...timed.map(i => Math.floor((i.start - DAY_START) / SESSION_MINUTES)));
+  const last = Math.max(THERAPY_SLOT_STARTS.length, ...timed.map(i => Math.ceil((i.drawnEnd - DAY_START) / SESSION_MINUTES)));
+  const slots = Array.from({ length: last - first }, (_, i) => DAY_START + (first + i) * SESSION_MINUTES);
+  const from = slots[0];
+  const to = from + slots.length * SESSION_MINUTES;
   const percent = (mins) => `${(mins / (to - from)) * 100}%`;
 
   const rooms = [...new Set(timed.map(i => i.apt.therapy_room || NO_ROOM))]
@@ -100,13 +103,13 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
           ) : (
             <>
               {timed.length > 0 && (
-                <div style={{ minWidth: LABEL_WIDTH + hours.length * HOUR_WIDTH }}>
+                <div style={{ minWidth: LABEL_WIDTH + slots.length * SLOT_WIDTH }}>
                   <div className="flex sticky top-0 z-20 bg-gray-50 border-b border-gray-200">
                     <div className="sticky left-0 bg-gray-50 shrink-0 border-r border-gray-200" style={{ width: LABEL_WIDTH }} />
                     <div className="flex flex-1">
-                      {hours.map(h => (
-                        <div key={h} className="flex-1 px-2 py-2 text-sm font-semibold text-gray-600 border-l border-gray-200 first:border-l-0">
-                          {fmtClock(h).replace(':00', '')}
+                      {slots.map(s => (
+                        <div key={s} className="flex-1 px-2 py-2 text-sm font-semibold text-gray-600 border-l border-gray-200 first:border-l-0">
+                          {fmtClock(s)}
                         </div>
                       ))}
                     </div>
@@ -119,8 +122,8 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
                           {room}
                         </div>
                         <div className="relative flex-1" style={{ height: lanes.length * LANE_HEIGHT }}>
-                          {hours.map(h => (
-                            <div key={h} className="absolute inset-y-0 border-l border-gray-100" style={{ left: percent(h - from) }} />
+                          {slots.map(s => (
+                            <div key={s} className="absolute inset-y-0 border-l border-gray-100" style={{ left: percent(s - from) }} />
                           ))}
                           {lanes.map((lane, laneIndex) => lane.map(({ apt, start, end, drawnEnd }) => {
                             const color = colorForAppointment(apt);

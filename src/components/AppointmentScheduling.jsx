@@ -15,7 +15,8 @@ import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
 import AppointmentDeletionLog from './AppointmentDeletionLog';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
-import { durationOf } from '../lib/appointmentDuration';
+import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
+import { THERAPY_SLOT_STARTS, therapySlotIndex } from '../lib/therapyAvailability';
 
 const STATUS_OPTIONS = ['scheduled', 'in-progress', 'completed', 'cancelled'];
 
@@ -361,13 +362,6 @@ const DayDetailPopup = ({ date, therapist, appointments, onClose }) => {
 };
 
 // ─── Weekly Therapist Grid ────────────────────────────────────────────────────
-const TIME_SLOTS = Array.from({ length: 26 }, (_, i) => {
-  const totalMin = 7 * 60 + i * 30;
-  const h = Math.floor(totalMin / 60).toString().padStart(2, '0');
-  const m = (totalMin % 60).toString().padStart(2, '0');
-  return `${h}:${m}`;
-});
-
 const THERAPIST_COLORS = [
   'bg-purple-500', 'bg-blue-500', 'bg-pink-500', 'bg-emerald-500',
   'bg-orange-500', 'bg-indigo-500', 'bg-teal-500', 'bg-rose-500',
@@ -399,19 +393,23 @@ const WeeklyGridView = ({ therapists, allAppointments, weekBase, setWeekBase, on
 
   const weekLabel = `${new Date(weekDates[0] + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} – ${new Date(weekDates[6] + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
 
-  // lookup: date → therapistId → time → appointment. A multi-therapist
+  // lookup: date → therapistId → session slot → appointments. A multi-therapist
   // appointment occupies the slot for every therapist assigned to it.
   const lookup = {};
   allAppointments.forEach(a => {
+    const start = toMinutes(a.time);
+    if (start === null) return;
+    const slot = therapySlotIndex(start);
     const ids = (a.therapistIds && a.therapistIds.length) ? a.therapistIds : (a.therapistId ? [a.therapistId] : []);
     ids.forEach(id => {
       if (!lookup[a.date]) lookup[a.date] = {};
       if (!lookup[a.date][id]) lookup[a.date][id] = {};
-      lookup[a.date][id][a.time] = a;
+      (lookup[a.date][id][slot] ||= []).push(a);
     });
   });
 
-  const getApt = (date, therapistId, time) => lookup[date]?.[therapistId]?.[time];
+  const getApts = (date, therapistId, slot) => [...(lookup[date]?.[therapistId]?.[slot] || [])]
+    .sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
 
   if (therapists.length === 0) {
     return (
@@ -491,37 +489,34 @@ const WeeklyGridView = ({ therapists, allAppointments, weekBase, setWeekBase, on
             </tr>
           </thead>
           <tbody>
-            {TIME_SLOTS.map((slot) => {
-              const isHour = slot.endsWith(':00');
-              return (
-                <tr key={slot} className={isHour ? 'border-t-2 border-gray-300' : ''}>
-                  <td className={`sticky left-0 z-10 bg-white border border-gray-200 px-3 py-1 font-mono font-semibold ${isHour ? 'text-indigo-700' : 'text-gray-400'}`}>
-                    {isHour ? slot : <span className="opacity-50 text-[10px]">{slot}</span>}
-                  </td>
-                  {weekDates.map((date) =>
-                    therapists.map((t, ti) => {
-                      const apt = getApt(date, t.id, slot);
-                      return (
-                        <td
-                          key={`${date}-${t.id}-${slot}`}
-                          className={`border border-gray-100 p-0.5 align-top cursor-pointer transition-colors hover:bg-indigo-50 ${apt ? '' : ''}`}
-                          style={{ minWidth: '90px', height: '32px' }}
-                          onClick={() => onAddAppointment()}
-                          title={apt ? `${apt.patient} — ${apt.type}` : 'Click to add'}
-                        >
-                          {apt && (
-                            <div className={`rounded px-1 py-0.5 text-white text-[10px] font-medium truncate ${THERAPIST_COLORS[ti % THERAPIST_COLORS.length]}`}>
-                              <div className="font-semibold truncate">{apt.patient}</div>
-                              {apt.type && <div className="opacity-80 truncate">{apt.type}</div>}
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })
-                  )}
-                </tr>
-              );
-            })}
+            {THERAPY_SLOT_STARTS.map((start, si) => (
+              <tr key={start} className="border-t-2 border-gray-300">
+                <td className="sticky left-0 z-10 bg-white border border-gray-200 px-3 py-1 font-semibold text-indigo-700 whitespace-nowrap">
+                  {fmtClock(start)}
+                </td>
+                {weekDates.map((date) =>
+                  therapists.map((t, ti) => {
+                    const apts = getApts(date, t.id, si);
+                    return (
+                      <td
+                        key={`${date}-${t.id}-${start}`}
+                        className="border border-gray-100 p-0.5 align-top cursor-pointer transition-colors hover:bg-indigo-50"
+                        style={{ minWidth: '90px', height: '44px' }}
+                        onClick={() => onAddAppointment()}
+                        title={apts.length ? apts.map(a => `${fmtClock(toMinutes(a.time))} ${a.patient} — ${a.type}`).join('\n') : 'Click to add'}
+                      >
+                        {apts.map(apt => (
+                          <div key={apt.id} className={`rounded px-1 py-0.5 mb-0.5 text-white text-[10px] font-medium truncate ${THERAPIST_COLORS[ti % THERAPIST_COLORS.length]}`}>
+                            <div className="font-semibold truncate">{apt.patient}</div>
+                            <div className="opacity-80 truncate">{fmtClock(toMinutes(apt.time))}{apt.type ? ` · ${apt.type}` : ''}</div>
+                          </div>
+                        ))}
+                      </td>
+                    );
+                  })
+                )}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
