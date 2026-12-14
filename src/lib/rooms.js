@@ -26,6 +26,8 @@ export const ROOMS = [
 export const THERAPY_ROOMS = [
   { name: 'Therapy Room 1', floor: 'Ground Floor' },
   { name: 'Therapy Room 2', floor: 'Ground Floor' },
+  // Also open to consultations and follow-ups, not only therapy.
+  { name: 'ER Room', floor: 'Ground Floor', anyType: true },
 ];
 
 export const getRoomInfo = (roomNumber) => ROOMS.find(r => r.number === String(roomNumber || ''));

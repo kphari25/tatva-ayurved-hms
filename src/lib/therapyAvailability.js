@@ -3,6 +3,7 @@
 // Management. Times are minutes after midnight on the appointment's date.
 import { SESSION_MINUTES, isTherapyType, durationOf, toMinutes, fmtClock } from './appointmentDuration.js';
 import { actualTimes } from './sessionTimes.js';
+import { THERAPY_ROOMS } from './rooms.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 export const localDate = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -103,9 +104,12 @@ export const freeWindows = (bookings, from, to) => {
   return gaps;
 };
 
-// A therapy room is offered for Therapy appointments, and for any other booking
-// that has a therapist (IP / OP / PNC therapy sessions).
+// Therapy appointments, and any other booking that has a therapist (IP / OP /
+// PNC therapy sessions), need a therapy room.
 export const needsTherapyRoom = (fields) => fields.type === 'Therapy' || fields.therapistIds?.length > 0;
+
+// The rooms a booking may take. Others can use only the rooms open to any type.
+export const roomsFor = (fields) => (needsTherapyRoom(fields) ? THERAPY_ROOMS : THERAPY_ROOMS.filter(r => r.anyType));
 
 // ── Booking one or several days at once ─────────────────────────────────────
 // A "session" is one day of a booking: { date, time, therapistIds,
@@ -114,7 +118,8 @@ export const needsTherapyRoom = (fields) => fields.type === 'Therapy' || fields.
 
 export const bookingFor = (base, session) => {
   const booking = { ...base, ...session };
-  return { ...booking, therapyRoom: needsTherapyRoom(booking) ? booking.therapyRoom || '' : '' };
+  const allowed = roomsFor(booking).some(r => r.name === booking.therapyRoom);
+  return { ...booking, therapyRoom: allowed ? booking.therapyRoom : '' };
 };
 
 // The other day of this same booking that overlaps session `index`, as its
@@ -139,7 +144,7 @@ export const sessionProblem = (base, sessions, index, appointments, { excludeId,
 };
 
 // Therapy hours. Therapy sessions are offered back to back from the start of the
-// day (7:00, 8:15, 9:30 …), as many whole sessions as fit; consultations and
+// day (7:00, 8:00, 9:00 …), as many whole sessions as fit; consultations and
 // follow-ups on the hour.
 export const DAY_START = 7 * 60;
 export const DAY_END = 19 * 60;

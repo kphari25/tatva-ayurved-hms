@@ -5,7 +5,7 @@ import { DAY_START, THERAPY_SLOT_STARTS, localDate, spanLabel, therapistIdsOf } 
 import { SESSION_MINUTES, durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
 import { colorForAppointment } from '../lib/appointmentBuckets';
 
-const NO_ROOM = 'No therapy room';
+const NO_ROOM = 'Consultation'; // the row for appointments without a room
 const SLOT_WIDTH = 120; // px per session; narrower screens scroll sideways
 const LABEL_WIDTH = 110;
 const LANE_HEIGHT = 124;
@@ -23,7 +23,7 @@ const statusLabel = (status) => {
 };
 
 // Appointments that overlap in time are stacked in separate lanes.
-// "7:00–8:15"; the slot headings already say AM or PM.
+// "7:00–8:00"; the slot headings already say AM or PM.
 const shortSpan = ({ start, end }) => `${fmtClock(start).slice(0, -3)}–${fmtClock(end).slice(0, -3)}`;
 
 const toLanes = (items) => {
