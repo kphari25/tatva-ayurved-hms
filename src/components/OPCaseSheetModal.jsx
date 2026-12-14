@@ -8,6 +8,8 @@ import TreatmentPickerButton from './TreatmentPickerButton';
 import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerButton';
 import TreatmentItemsList from './TreatmentItemsList';
 import MedicineTable from './MedicineTable';
+import HistoryField from './HistoryField';
+import { OP_HISTORY_FIELDS, withHistoryDates, withHistoryText } from '../lib/historyUpdates';
 import { useWritingCheck } from './useWritingCheck';
 import { useDictation } from './useDictation';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
@@ -45,6 +47,9 @@ const HOSPITAL = {
 };
 
 const emptyForm = () => ({
+  // Dated additions to the history fields — see lib/historyUpdates.js
+  history_dates: {},
+  history_updates: {},
   department: '',
   case_date: new Date().toISOString().split('T')[0],
 
@@ -201,7 +206,7 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
   // Every user-entered field is escaped once here, so text like "<L4/L5>"
   // prints as typed and can't inject markup or script into the print window.
   const patient = escapeFields(rawPatient);
-  const form = escapeFields(rawForm);
+  const form = escapeFields(withHistoryText(rawForm, OP_HISTORY_FIELDS));
   const visitNotes = (rawVisitNotes || []).map(escapeFields);
   const doctorInfo = escapeFields(rawDoctorInfo);
   const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim().toUpperCase();
@@ -506,7 +511,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
         // sheet doc but not in `form`, so the sheet's own saves can't
         // overwrite a newer draft with the copy loaded here.
         const { visit_draft: visitDraft, ...sheet } = data;
-        setForm(prev => ({ ...prev, ...sheet }));
+        setForm(prev => ({ ...prev, ...withHistoryDates(sheet, OP_HISTORY_FIELDS, sheet.case_date) }));
         if (visitDraft?.data) {
           setVisitForm({ ...emptyVisitEntry(), ...visitDraft.data });
           setRestoredDraft(visitDraft);
@@ -927,9 +932,9 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
               {/* ── HISTORY & EXAMINATION ── */}
               {activeTab === 'history' && (
                 <div className="space-y-5" ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e, () => advanceTab('history'))}>
-                  <TextArea label="History of Present Illness" rows={3} value={form.history_present_illness} onChange={v => set('history_present_illness', v)} />
-                  <TextArea label="History of Previous Illness" rows={3} value={form.history_previous_illness} onChange={v => set('history_previous_illness', v)} />
-                  <TextArea
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="history_present_illness" label="History of Present Illness" rows={3} value={form.history_present_illness} onChange={v => set('history_present_illness', v)} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="history_previous_illness" label="History of Previous Illness" rows={3} value={form.history_previous_illness} onChange={v => set('history_previous_illness', v)} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="medication_details"
                     label="Medication Details"
                     rows={3}
                     value={form.medication_details}
@@ -957,7 +962,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                     </div>
                   </div>
 
-                  <TextArea label="Family History" rows={2} value={form.family_history} onChange={v => set('family_history', v)} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="family_history" label="Family History" rows={2} value={form.family_history} onChange={v => set('family_history', v)} />
 
                   <SectionTitle>Personal History</SectionTitle>
                   <div className="grid grid-cols-3 gap-4">

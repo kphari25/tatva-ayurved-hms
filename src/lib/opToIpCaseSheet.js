@@ -5,6 +5,7 @@
 // the doctor review the result before anything is applied.
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebase';
+import { OP_HISTORY_FIELDS, withHistoryText } from './historyUpdates';
 
 const has = (v) => (Array.isArray(v) ? v.length > 0 : v != null && String(v).trim() !== '');
 
@@ -99,7 +100,8 @@ export const IP_KEYS_FROM_OP = new Set(MAPPINGS.map(m => m.to));
 export const loadOPCaseSheet = async (patientId) => {
   if (!patientId) return null;
   const snap = await getDoc(doc(db, 'op_case_sheets', patientId));
-  return snap.exists() ? snap.data() : null;
+  // Later history updates come across too, dated, as part of each field's text.
+  return snap.exists() ? withHistoryText(snap.data(), OP_HISTORY_FIELDS) : null;
 };
 
 // Returns { items, unmapped } for an OP sheet. Each item is one candidate

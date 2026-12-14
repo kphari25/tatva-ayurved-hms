@@ -8,6 +8,7 @@ import { withDrPrefix } from '../lib/formatDoctorName';
 import { loadDoctorsList, findDoctorInfo } from '../lib/doctors';
 import { todayLocalDateStr, addDaysToDateString } from '../lib/formatDate';
 import MedicineTable from './MedicineTable';
+import { IP_HISTORY_FIELDS, OP_HISTORY_FIELDS, withHistoryText } from '../lib/historyUpdates';
 import { buildMedicineItemsTableHTML } from '../lib/medicineSummary';
 import { fitToPageCss, fitToPageScript } from '../lib/printFit';
 import { escapeDeep } from '../lib/escapeHtml';
@@ -723,7 +724,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
       // overwrites something already recorded.
       getDoc(doc(db, 'ip_case_sheets', patientId)).then(snap => {
         if (!snap.exists()) return;
-        const cs = snap.data();
+        const cs = withHistoryText(snap.data(), IP_HISTORY_FIELDS);
         syncAdmissionDischarge(cs);
         autoPopulateFromCaseSheet(cs);
       }).catch(() => {}).finally(() => setCaseSheetSynced(true));
@@ -740,7 +741,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
       // Case Sheet instead.
       getDoc(doc(db, 'op_case_sheets', patientId)).then(snap => {
         if (!snap.exists()) return;
-        const cs = snap.data();
+        const cs = withHistoryText(snap.data(), OP_HISTORY_FIELDS);
         syncAdmissionDischarge(cs);
         // Same reasoning as the IP branch above — safe to re-run for a
         // resumed summary since every field here only fills a gap. Vitals

@@ -24,6 +24,9 @@ import { calculateBMI } from '../lib/bmi';
 import OPImportModal from './OPImportModal';
 import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { loadOPCaseSheet, buildOPImportItems, applyOPImport, compareWithForm } from '../lib/opToIpCaseSheet';
+import HistoryField from './HistoryField';
+import { IP_HISTORY_FIELDS, withHistoryDates, withHistoryText } from '../lib/historyUpdates';
+import { todayLocalDateStr } from '../lib/formatDate';
 
 const TAB_SEQUENCE = ['sheet', 'history', 'investigations'];
 
@@ -72,6 +75,9 @@ const HOSPITAL = {
 };
 
 const emptyForm = () => ({
+  // Dated additions to the history fields — see lib/historyUpdates.js
+  history_dates: {},
+  history_updates: {},
   department: '',
   physician_name: '',
   case_sheet_date: new Date().toISOString().split('T')[0],
@@ -298,7 +304,7 @@ const buildCaseSheetPrintHTML = (rawPatient, rawForm, rawDailyProgress, sectionI
   // Every user-entered field is escaped once here, so text like "<L4/L5>"
   // prints as typed and can't inject markup or script into the print window.
   const patient = escapeFields(rawPatient);
-  const form = escapeFields(rawForm);
+  const form = escapeFields(withHistoryText(rawForm, IP_HISTORY_FIELDS));
   const dailyProgress = (rawDailyProgress || []).map(escapeFields);
   const doctorInfo = escapeFields(rawDoctorInfo);
   const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim().toUpperCase();
@@ -645,7 +651,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
         // on the sheet doc but not in `form`, so the sheet's own saves can't
         // overwrite a newer draft with the copy loaded here.
         const { daily_draft: dailyDraft, follow_up_draft: followUpDraft, ...sheet } = data;
-        setForm(prev => ({ ...prev, ...sheet }));
+        setForm(prev => ({ ...prev, ...withHistoryDates(sheet, IP_HISTORY_FIELDS, sheet.admission_date || sheet.case_sheet_date) }));
         const restored = {};
         if (dailyDraft?.data) {
           setDailyForm({ ...emptyDailyEntry(), ...dailyDraft.data });
@@ -716,7 +722,16 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
   const showOPBanner = !loading && hasNewFromOP && !form.op_import;
 
   const handleApplyOPImport = (chosen) => {
-    setForm(prev => applyOPImport(prev, chosen));
+    setForm(prev => {
+      const next = applyOPImport(prev, chosen);
+      // Text copied into an empty history field counts as written today, so
+      // the doctor can still edit it while reviewing.
+      const dates = { ...prev.history_dates };
+      IP_HISTORY_FIELDS.forEach(f => {
+        if (!String(prev[f] || '').trim() && String(next[f] || '').trim()) dates[f] = todayLocalDateStr();
+      });
+      return { ...next, history_dates: dates };
+    });
     setImportedKeys(prev => ({ ...prev, ...Object.fromEntries(chosen.map(c => [c.item.key, c.item.tab])) }));
     setShowOPImport(false);
     // Land on the first tab that received something, so the doctor starts reviewing straight away.
@@ -1265,11 +1280,11 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
               {activeTab === 'history' && (
                 <div className="space-y-5" ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e, () => advanceTab('history'))}>
                   <SectionTitle>History</SectionTitle>
-                  <TextArea label="History of Presenting Complaints" rows={3} value={form.history_presenting_complaints} onChange={v => set('history_presenting_complaints', v)} fromOP={isFromOP('history_presenting_complaints')} />
-                  <TextArea label="History of Past Illness" rows={3} value={form.history_past_illness} onChange={v => set('history_past_illness', v)} fromOP={isFromOP('history_past_illness')} />
-                  <TextArea label="Family History" rows={2} value={form.family_history} onChange={v => set('family_history', v)} fromOP={isFromOP('family_history')} />
-                  <TextArea label="Presently Taking the Following Medicines" rows={2} value={form.current_medicines} onChange={v => set('current_medicines', v)} />
-                  <TextArea
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="history_presenting_complaints" label="History of Presenting Complaints" rows={3} value={form.history_presenting_complaints} onChange={v => set('history_presenting_complaints', v)} fromOP={isFromOP('history_presenting_complaints')} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="history_past_illness" label="History of Past Illness" rows={3} value={form.history_past_illness} onChange={v => set('history_past_illness', v)} fromOP={isFromOP('history_past_illness')} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="family_history" label="Family History" rows={2} value={form.family_history} onChange={v => set('family_history', v)} fromOP={isFromOP('family_history')} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="current_medicines" label="Presently Taking the Following Medicines" rows={2} value={form.current_medicines} onChange={v => set('current_medicines', v)} />
+                  <HistoryField Editor={TextArea} form={form} setForm={setForm} field="medication_details"
                     label="Medication Details"
                     rows={3}
                     value={form.medication_details}
