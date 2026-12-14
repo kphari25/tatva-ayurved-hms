@@ -3,18 +3,17 @@ import { X, Printer, Save, Plus, Pencil, Trash2, ClipboardList, FileInput } from
 import { db } from '../lib/firebase';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import InvestigationAttachments from './InvestigationAttachments';
-import TreatmentPickerButton from './TreatmentPickerButton';
-import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerButton';
-import TreatmentItemsList from './TreatmentItemsList';
-import MedicineTable from './MedicineTable';
 import { useWritingCheck } from './useWritingCheck';
 import { useDictation } from './useDictation';
 import { useAutosave } from './useAutosave';
 import EntryFormHeader from './EntryFormHeader';
+import { LogEntryFields, LogEntryDetails, FollowUpTab } from './caseSheetLog';
+import { useFollowUps } from './useFollowUps';
+import { emptyFollowUp, entryHasContent, today, buildVitalsRows, buildTreatmentRows, buildFollowUpPrintHTML } from '../lib/followUps';
+import MedicinesUsedButton from './MedicinesUsedButton';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
 import PrintSectionModal from './PrintSectionModal';
-import { summarizeMedicineItems, buildMedicineItemsTableHTML } from '../lib/medicineSummary';
-import { escapeFields, escapeHtmlMultiline } from '../lib/escapeHtml';
+import { escapeFields } from '../lib/escapeHtml';
 import { loadDoctors } from '../lib/staff';
 import { handleContainerEnter, focusFirstField } from '../lib/formKeyNav';
 import { formatDateOnly, addDaysToDateString } from '../lib/formatDate';
@@ -40,29 +39,7 @@ const PRINT_SECTIONS = [
 
 const TREATMENT_DAYS_OPTIONS = Array.from({ length: 15 }, (_, i) => i + 1);
 
-const appendTreatment = (currentText, treatment) => {
-  const entry = `${treatment.name} (₹${Number(treatment.price || 0).toLocaleString('en-IN')})${treatment.details ? ` — ${treatment.details}` : ''}`;
-  return currentText ? `${currentText}, ${entry}` : entry;
-};
-
-const today = () => new Date().toISOString().split('T')[0];
-
-const emptyDailyEntry = () => ({
-  date: today(),
-  bp_morning: '',
-  bp_evening: '',
-  temperature: '',
-  pulse: '',
-  spo2: '',
-  weight: '',
-  diet: '',
-  treatment_performed: '',
-  treatment_items: [],
-  medicines_given: '',
-  medicine_items: [],
-  doctors_notes: '',
-  treatment_days: 1,
-});
+const emptyDailyEntry = () => ({ ...emptyFollowUp(), treatment_days: 1 });
 
 const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -134,25 +111,6 @@ const emptyForm = () => ({
   follow_ups: [],
 });
 
-// A follow-up visit records the same things as a Vitals & Daily Log entry.
-const emptyFollowUp = () => {
-  const { treatment_days: _omit, ...fields } = emptyDailyEntry();
-  return fields;
-};
-// The first version of follow-ups stored a single "notes" field; show it as
-// the Doctor's Notes so those entries carry over.
-const normFollowUp = ({ notes, ...f }) => ({ ...emptyFollowUp(), ...f, doctors_notes: f.doctors_notes ?? notes ?? '' });
-// Whether a Daily Log / Follow up entry form has anything typed in it (the
-// date and Treatment Days alone don't count) — a blank form isn't kept as a draft.
-const entryHasContent = (f) => {
-  if (!f) return false;
-  const text = ['bp_morning', 'bp_evening', 'temperature', 'pulse', 'spo2', 'weight', 'diet', 'treatment_performed', 'doctors_notes'];
-  return text.some(k => String(f[k] || '').trim() !== '')
-    || (f.treatment_items || []).length > 0
-    || (f.medicine_items || []).some(m => m && (m.item_name || m.dose || m.frequency || m.instructions || m.days || m.ml_used));
-};
-const sortFollowUps = (list) => (list || []).map(normFollowUp).sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
-
 const FROM_OP_INPUT = 'bg-amber-50 border-amber-300';
 const FromOPTag = () => <span className="ml-1.5 text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">from OP</span>;
 
@@ -202,91 +160,6 @@ const SectionTitle = ({ children }) => (
 
 const fmtDate = (d) => formatDateOnly(d);
 
-// Vitals, medicines, treatment, diet and notes of one log entry — shared by
-// the Vitals & Daily Log tab and the Follow up tab so both record the same.
-// `setValue` is a state setter (it's called with an updater function).
-const LogEntryFields = ({ value, setValue, doctorName }) => {
-  const upd = (key) => (v) => setValue(p => ({ ...p, [key]: v }));
-  return (
-    <>
-      <p className="text-xs font-semibold text-teal-700 uppercase tracking-wide mb-2">Vitals</p>
-      <div className="grid grid-cols-3 gap-3 mb-3">
-        <Field label="BP Morning" value={value.bp_morning} onChange={upd('bp_morning')} placeholder="e.g. 120/80" />
-        <Field label="BP Evening" value={value.bp_evening} onChange={upd('bp_evening')} placeholder="e.g. 118/76" />
-        <Field label="Temperature" value={value.temperature} onChange={upd('temperature')} placeholder="e.g. 98.6°F" />
-        <Field label="Pulse" value={value.pulse} onChange={upd('pulse')} placeholder="e.g. 72/min" />
-        <Field label="SPO2" value={value.spo2} onChange={upd('spo2')} placeholder="e.g. 98%" />
-        <Field label="Weight" value={value.weight} onChange={upd('weight')} placeholder="e.g. 65 kg" />
-      </div>
-
-      <div className="space-y-3 mb-3">
-        <MedicineTable
-          trackUsage
-          doctorName={doctorName}
-          items={value.medicine_items}
-          onChange={(items) => setValue(p => ({ ...p, medicine_items: items, medicines_given: summarizeMedicineItems(items) }))}
-          label="Medicines Given"
-        />
-        <TextArea
-          label="Treatment Performed"
-          rows={2}
-          value={value.treatment_performed}
-          onChange={upd('treatment_performed')}
-          placeholder="e.g. Abhyanga, Shirodhara, Panchakarma…"
-          actions={
-            <div className="flex items-center gap-1">
-              <TreatmentPickerButton
-                onSelect={(t) => setValue(p => ({
-                  ...p,
-                  treatment_performed: appendTreatment(p.treatment_performed, t),
-                  treatment_items: [...(p.treatment_items || []), { name: t.name, price: Number(t.price) || 0 }],
-                }))}
-              />
-              <PackagePickerButton
-                onSelect={(pkg) => setValue(p => ({
-                  ...p,
-                  treatment_performed: appendTreatment(p.treatment_performed, { name: pkg.name, price: pkg.cost, details: packageTreatmentDetails(pkg) }),
-                  treatment_items: [...(p.treatment_items || []), { name: pkg.name, price: Number(pkg.cost) || 0 }],
-                }))}
-              />
-            </div>
-          }
-        />
-        <TreatmentItemsList
-          items={value.treatment_items}
-          onRemove={(idx) => setValue(p => ({ ...p, treatment_items: p.treatment_items.filter((_, i) => i !== idx) }))}
-        />
-        <TextArea label="Diet / Food" rows={2} value={value.diet} onChange={upd('diet')} placeholder="e.g. Light Ayurvedic diet — khichdi, warm water…" />
-        <TextArea label="Doctor's Notes / Observations" rows={2} value={value.doctors_notes} onChange={upd('doctors_notes')} placeholder="Patient response, observations, plan changes…" />
-      </div>
-    </>
-  );
-};
-
-// Read-only body of a saved log entry (daily log or follow-up).
-const LogEntryDetails = ({ e }) => (
-  <div className="px-4 py-3 grid grid-cols-3 gap-3 text-sm">
-    {[
-      ['BP Morning', e.bp_morning], ['BP Evening', e.bp_evening], ['Temperature', e.temperature],
-      ['Pulse', e.pulse], ['SPO2', e.spo2], ['Weight', e.weight],
-    ].map(([label, val]) => val ? (
-      <div key={label}>
-        <p className="text-xs font-semibold text-gray-500 mb-0.5">{label}</p>
-        <p className="text-gray-800">{val}</p>
-      </div>
-    ) : null)}
-    {[
-      ['Medicines Given', e.medicines_given], ['Treatment Performed', e.treatment_performed],
-      ['Diet', e.diet], ["Doctor's Notes", e.doctors_notes],
-    ].map(([label, val]) => val ? (
-      <div key={label} className="col-span-3">
-        <p className="text-xs font-semibold text-gray-500 mb-0.5">{label}</p>
-        <p className="text-gray-800 whitespace-pre-line">{val}</p>
-      </div>
-    ) : null)}
-  </div>
-);
-
 // Formats a native <input type="time"> value ("HH:MM", 24-hour) into the
 // "hh:mmAM/PM" style used on the printed case sheet and shared with the
 // Discharge Summary's Admission Time field.
@@ -314,26 +187,10 @@ const buildCaseSheetPrintHTML = (rawPatient, rawForm, rawDailyProgress, sectionI
 
   const row2 = (l1, v1, l2, v2) => `<tr><td><strong>${l1}</strong></td><td>${v1 || ''}</td><td><strong>${l2}</strong></td><td>${v2 || ''}</td></tr>`;
 
-  // Row builders shared by the daily log and the follow-up visits (same fields).
-  const buildVitalsRows = (entries) => entries.filter(e => e.bp_morning || e.bp_evening || e.temperature || e.pulse || e.spo2 || e.weight)
-    .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.bp_morning || ''}</td><td>${e.bp_evening || ''}</td><td>${e.temperature || ''}</td><td>${e.pulse || ''}</td><td>${e.spo2 || ''}</td><td>${e.weight || ''}</td></tr>`).join('');
-  const buildTreatmentRows = (entries) => entries.filter(e => e.treatment_performed || e.medicines_given)
-    .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.treatment_performed || ''}</td><td>${buildMedicineItemsTableHTML(e.medicine_items) || e.medicines_given || ''}</td></tr>`).join('');
-  const buildReportRows = (entries) => entries.filter(e => e.doctors_notes || e.diet)
-    .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.doctors_notes || ''}${e.diet ? `${e.doctors_notes ? '<br>' : ''}<strong>Diet:</strong> ${e.diet}` : ''}</td><td>${e.created_by || ''}</td></tr>`).join('');
-
   const vitalsRows = buildVitalsRows(dailyProgress);
   const treatmentRows = buildTreatmentRows(dailyProgress);
   const dailyReportRows = dailyProgress.filter(e => e.doctors_notes)
     .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.doctors_notes || ''}</td><td>${e.created_by || ''}</td></tr>`).join('');
-
-  // Follow-ups: notes keep their line breaks; nested medicine_items stay raw
-  // for buildMedicineItemsTableHTML, which escapes them itself.
-  const followUps = sortFollowUps(rawForm.follow_ups).map(f => ({
-    ...escapeFields(f),
-    doctors_notes: escapeHtmlMultiline(f.doctors_notes),
-    diet: escapeHtmlMultiline(f.diet),
-  }));
 
   const sectionLabel = PRINT_SECTIONS.find(s => s.id === sectionId)?.label;
   const titleText = sectionLabel ? `IN PATIENT CASE FILE — ${sectionLabel.toUpperCase()}` : 'IN PATIENT CASE FILE';
@@ -441,27 +298,7 @@ const buildCaseSheetPrintHTML = (rawPatient, rawForm, rawDailyProgress, sectionI
 <div class="section-title">Procedure</div>
 <p style="white-space:pre-line;">${form.procedure}</p>`;
 
-  const noRows = (cols) => `<tr><td colspan="${cols}" style="text-align:center;color:#888;">No records</td></tr>`;
-  const followupHTML = `
-<div class="section-title">Follow up — Blood Pressure &amp; Temperature</div>
-<table class="grid">
-  <thead><tr><th>Date</th><th>BP (Morning)</th><th>BP (Evening)</th><th>Temperature</th><th>Pulse</th><th>SpO2</th><th>Weight</th></tr></thead>
-  <tbody>${buildVitalsRows(followUps) || noRows(7)}</tbody>
-</table>
-
-<div class="section-title">Follow up — Treatment &amp; Medicine Given</div>
-<table class="grid">
-  <thead><tr><th style="width:90px;">Date</th><th>Treatment / Procedure</th><th>Medicines</th></tr></thead>
-  <tbody>${buildTreatmentRows(followUps) || noRows(3)}</tbody>
-</table>
-
-<div class="section-title">Follow up — Doctor's Notes</div>
-<table class="grid">
-  <thead><tr><th style="width:90px;">Date</th><th>Notes / Diet</th><th>Recorded By</th></tr></thead>
-  <tbody>${buildReportRows(followUps) || noRows(3)}</tbody>
-</table>`;
-
-  const availableSections = { sheet: sheetHTML, history: historyHTML, vitals: vitalsHTML, investigations: investigationsHTML, followup: followupHTML };
+  const availableSections = { sheet: sheetHTML, history: historyHTML, vitals: vitalsHTML, investigations: investigationsHTML, followup: buildFollowUpPrintHTML(rawForm.follow_ups) };
   const orderedKeys = ['sheet', 'history', 'investigations', 'vitals', 'followup'];
   const selectedKeys = sectionId === 'all' ? orderedKeys : orderedKeys.filter(k => k === sectionId);
   const bodyHTML = selectedKeys
@@ -593,10 +430,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
   const [doctors, setDoctors] = useState([]);
   const [showPrintOptions, setShowPrintOptions] = useState(false);
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
-  const [followUpForm, setFollowUpForm] = useState(emptyFollowUp());
-  const [editingFollowUpId, setEditingFollowUpId] = useState(null);
-  const [savingFollowUp, setSavingFollowUp] = useState(false);
-  // Drafts found when the sheet opened: { daily?: {saved_at, saved_by}, followup?: {...} }
+  // Drafts found when the sheet opened: { daily?: {saved_at, saved_by} }
   const [restoredDrafts, setRestoredDrafts] = useState({});
   const tabContainerRef = useRef(null);
   // OP → IP carry-over: the patient's OP case sheet (if any), the review
@@ -657,10 +491,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
           setDailyForm({ ...emptyDailyEntry(), ...dailyDraft.data });
           restored.daily = dailyDraft;
         }
-        if (followUpDraft?.data) {
-          setFollowUpForm({ ...emptyFollowUp(), ...followUpDraft.data });
-          restored.followup = followUpDraft;
-        }
+        followUp.restoreDraft(followUpDraft);
         setRestoredDrafts(restored);
       } else {
         // First time this patient's case sheet is opened — pre-fill the room
@@ -757,7 +588,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
   const syncedAdmissionRef = useRef(patient?.admission_date || '');
 
   // Writes the sheet. Used by both the Save button and autosave. follow_ups is
-  // left out: it's saved on its own (persistFollowUps), and writing a stale
+  // left out: it's saved on its own (useFollowUps), and writing a stale
   // copy here could undo a follow-up added while this save was in flight.
   const writeSheet = async (data, extra = {}) => {
     const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
@@ -824,7 +655,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
 
   // Save anything outstanding before the sheet closes.
   const closeAfterSaving = async (then) => {
-    const results = await Promise.all([autosave.flush(), dailyAutosave.flush(), followUpAutosave.flush()]);
+    const results = await Promise.all([autosave.flush(), dailyAutosave.flush(), followUp.autosave.flush()]);
     const ok = results.every(Boolean);
     if (!ok && !window.confirm('Your latest changes could not be saved (check the connection).\n\nClose the case sheet anyway and lose them?')) return;
     then();
@@ -866,13 +697,6 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
     setDailyProgress(prev => prev.map(e => (e.id === id ? { ...e, ...entryFields } : e)));
   };
 
-  const updateFollowUp = async (id, data) => {
-    const email = JSON.parse(localStorage.getItem('currentUser') || '{}').email || '';
-    const now = new Date().toISOString();
-    await persistFollowUps(sortFollowUps(form.follow_ups).map(f => (f.id === id ? { ...f, ...data, updated_at: now, updated_by: email } : f)));
-    await syncUsageSafely({ id, date: data.date, items: data.medicine_items, source: 'ip_follow_up' });
-  };
-
   const dailyAutosave = useAutosave({
     value: dailyForm,
     enabled: !loading && !!patientId,
@@ -880,18 +704,14 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
     tone: 'light',
     save: (data) => (editingDailyId ? updateDailyEntry(editingDailyId, data) : writeDraft('daily_draft', data)),
   });
-  const followUpAutosave = useAutosave({
-    value: followUpForm,
-    enabled: !loading && !!patientId,
-    resetKey: editingFollowUpId || 'new',
-    tone: 'light',
-    save: (data) => (editingFollowUpId ? updateFollowUp(editingFollowUpId, data) : writeDraft('follow_up_draft', data)),
-  });
-
   // The new-entry draft is set aside while an existing entry is being edited,
   // and put back in the form afterwards.
   const dailyStashRef = useRef(null);
-  const followUpStashRef = useRef(null);
+
+  const followUp = useFollowUps({
+    sheetCollection: 'ip_case_sheets', patientId, enabled: !loading && !!patientId,
+    followUps: form.follow_ups, setSheet: setForm, syncUsage: syncUsageSafely, usageSource: 'ip_follow_up',
+  });
 
   const handleSaveDailyEntry = async () => {
     if (!dailyForm.date) { alert('Please select a date.'); return; }
@@ -1006,77 +826,6 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
       }
     } catch (e) {
       alert('Error deleting entry: ' + e.message);
-    }
-  };
-
-  // Follow-ups are saved straight to the case sheet on Add/Update/Delete (only
-  // the follow_ups field is written), so a returning patient's visit can be
-  // recorded without having to re-save the rest of the sheet.
-  const persistFollowUps = async (list) => {
-    const sorted = sortFollowUps(list);
-    await setDoc(doc(db, 'ip_case_sheets', patientId), { follow_ups: sorted, patient_id: patientId }, { merge: true });
-    setForm(prev => ({ ...prev, follow_ups: sorted }));
-  };
-
-  const handleSaveFollowUp = async () => {
-    if (!followUpForm.date) { alert('Please select a date.'); return; }
-    await followUpAutosave.flush();
-    try {
-      setSavingFollowUp(true);
-      const email = JSON.parse(localStorage.getItem('currentUser') || '{}').email || '';
-      const now = new Date().toISOString();
-      const current = sortFollowUps(form.follow_ups);
-      const id = editingFollowUpId || `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      const list = editingFollowUpId
-        ? current.map(f => f.id === editingFollowUpId ? { ...f, ...followUpForm, updated_at: now, updated_by: email } : f)
-        : [...current, { ...followUpForm, id, created_at: now, created_by: email }];
-      await persistFollowUps(list);
-      // Liquid medicines used at the follow-up come out of internal stock,
-      // exactly as on the daily log (Usage History shows them as "IP Follow up").
-      await syncUsageSafely({ id, date: followUpForm.date, items: followUpForm.medicine_items, source: 'ip_follow_up' });
-      if (!editingFollowUpId) {
-        await writeDraft('follow_up_draft', emptyFollowUp()); // the draft is now a real entry
-        setRestoredDrafts(prev => ({ ...prev, followup: undefined }));
-      }
-      setFollowUpForm(editingFollowUpId ? (followUpStashRef.current || emptyFollowUp()) : emptyFollowUp());
-      followUpStashRef.current = null;
-      setEditingFollowUpId(null);
-    } catch (e) {
-      alert('Error saving follow-up: ' + e.message);
-    } finally {
-      setSavingFollowUp(false);
-    }
-  };
-
-  const handleEditFollowUp = async (f) => {
-    await followUpAutosave.flush();
-    if (!editingFollowUpId) followUpStashRef.current = followUpForm;
-    scrollToForm('followup-entry-form');
-    setEditingFollowUpId(f.id);
-    const { id: _id, created_at: _c, created_by: _cb, updated_at: _u, updated_by: _ub, ...fields } = normFollowUp(f);
-    setFollowUpForm({ ...fields, date: f.date || today() });
-  };
-
-  const handleCancelEditFollowUp = async () => {
-    await followUpAutosave.flush();
-    setEditingFollowUpId(null);
-    setFollowUpForm(followUpStashRef.current || emptyFollowUp());
-    followUpStashRef.current = null;
-  };
-
-  const handleDeleteFollowUp = async (id) => {
-    if (!window.confirm('Delete this follow-up record?')) return;
-    try {
-      await followUpAutosave.flush(); // nothing may autosave into it once it's gone
-      await removeEntryUsage(id); // give back any stock it used
-      await persistFollowUps((form.follow_ups || []).filter(f => f.id !== id));
-      if (editingFollowUpId === id) {
-        setEditingFollowUpId(null);
-        setFollowUpForm(followUpStashRef.current || emptyFollowUp());
-        followUpStashRef.current = null;
-      }
-    } catch (e) {
-      alert('Error deleting follow-up: ' + e.message);
     }
   };
 
@@ -1387,10 +1136,13 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
               {/* ── VITALS & DAILY LOG ── */}
               {activeTab === 'vitals' && (
                 <div className="space-y-5">
-                  <TreatmentHistoryButton
-                    patient={patient}
-                    beforeOpen={async () => (await Promise.all([dailyAutosave.flush(), followUpAutosave.flush()])).every(Boolean)}
-                  />
+                  <div className="flex justify-end gap-2">
+                    <MedicinesUsedButton patient={patient} beforeOpen={dailyAutosave.flush} />
+                    <TreatmentHistoryButton
+                      patient={patient}
+                      beforeOpen={async () => (await Promise.all([dailyAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
+                    />
+                  </div>
                   <div id="daily-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingDailyId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
                     <EntryFormHeader
                       title={editingDailyId ? `Editing Entry — ${fmtDate(dailyForm.date)}` : 'Add Daily Record'}
@@ -1486,66 +1238,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
 
               {/* ── FOLLOW UP (after discharge) ── */}
               {activeTab === 'followup' && (
-                <div className="space-y-5">
-                  <div id="followup-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingFollowUpId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
-                    <EntryFormHeader
-                      title={editingFollowUpId ? `Editing Follow up — ${fmtDate(followUpForm.date)}` : 'Add Follow up'}
-                      editing={!!editingFollowUpId}
-                      autosave={followUpAutosave}
-                      hasContent={entryHasContent(followUpForm)}
-                      restored={!editingFollowUpId && entryHasContent(followUpForm) ? restoredDrafts.followup : null}
-                      addLabel="Add Follow up"
-                      onDiscard={() => { setFollowUpForm(emptyFollowUp()); setRestoredDrafts(p => ({ ...p, followup: undefined })); }}
-                    />
-                    <div className="grid grid-cols-3 gap-3 mb-3">
-                      <Field label="Follow-up Date" type="date" value={followUpForm.date} onChange={v => setFollowUpForm(p => ({ ...p, date: v }))} />
-                    </div>
-                    <LogEntryFields value={followUpForm} setValue={setFollowUpForm} doctorName={form.physician_name} />
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleSaveFollowUp}
-                        disabled={savingFollowUp}
-                        className="flex items-center gap-1 px-4 py-2 bg-teal-600 text-white rounded-lg text-sm hover:bg-teal-700 disabled:opacity-60"
-                      >
-                        <Plus className="w-4 h-4" />
-                        {savingFollowUp ? 'Saving...' : editingFollowUpId ? 'Update Follow up' : 'Add Follow up'}
-                      </button>
-                      {editingFollowUpId && (
-                        <button onClick={handleCancelEditFollowUp} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50" title="Your edits are already saved automatically">
-                          Done
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {(form.follow_ups || []).length === 0 ? (
-                    <div className="text-center py-10 text-gray-400 bg-gray-50 rounded-xl border border-dashed border-gray-200">
-                      <p className="font-medium">No follow-up records yet.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {sortFollowUps(form.follow_ups).map(f => (
-                        <div key={f.id} className={`border rounded-xl overflow-hidden ${editingFollowUpId === f.id ? 'border-teal-400 ring-1 ring-teal-200' : 'border-gray-200'}`}>
-                          <div className="bg-gray-50 px-4 py-2 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-gray-800 text-sm">{fmtDate(f.date)}</span>
-                              {f.created_by && <span className="text-xs text-gray-400">by {f.created_by}</span>}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button onClick={() => handleEditFollowUp(f)} className="p-1 text-gray-400 hover:text-teal-600 hover:bg-teal-50 rounded-lg" title="Edit">
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button onClick={() => handleDeleteFollowUp(f.id)} className="p-1 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="Delete">
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                          <LogEntryDetails e={f} />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <FollowUpTab followUp={followUp} doctorName={form.physician_name} containerRef={tabContainerRef} />
               )}
 
               {/* ── INVESTIGATIONS & PROCEDURE ── */}

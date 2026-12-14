@@ -144,7 +144,7 @@ const applyUsage = async (usageId, row, meta) => {
 };
 
 // Brings inventory in line with one log entry's current medicine rows.
-// entry = { id, source: 'ip_daily_progress' | 'op_visit_log', date, patient_id, patient_name, mrd_number, ip_number }
+// entry = { id, source: 'ip_daily_progress' | 'ip_follow_up' | 'op_visit_log' | 'op_follow_up', date, patient_id, patient_name, mrd_number, ip_number }
 // Only entries dated today or earlier count — a future-dated, pre-scheduled
 // day (Treatment Days) is applied when the doctor edits and saves it on its own day.
 export const syncEntryUsage = async (entry, items = []) => {
