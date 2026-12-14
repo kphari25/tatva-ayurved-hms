@@ -3,7 +3,7 @@ import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
 import TherapyRoomSelect from './TherapyRoomSelect';
 import { MAX_SESSIONS, newSession } from '../lib/useSessionPlanner';
-import { bookingFor, localDate, needsTherapyRoom, sessionProblem, slotOptions } from '../lib/therapyAvailability';
+import { bookingFor, localDate, roomsFor, sessionProblem, slotOptions } from '../lib/therapyAvailability';
 import { fmtClock, toMinutes } from '../lib/appointmentDuration';
 import { THERAPY_ROOMS } from '../lib/rooms';
 
@@ -56,7 +56,7 @@ const TimeSlots = ({ options, value, loaded, date, onPick }) => {
   );
 };
 
-// Date, time, therapists and therapy room for each day of a booking.
+// Date, time, therapists and room for each day of a booking.
 const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowMultiple, dateMin, dateMax }) => {
   const { sessions, setSessions, dayFor } = planner;
   const [openKey, setOpenKey] = useState(() => sessions[0]?.key);
@@ -133,7 +133,7 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
                   day={day}
                   excludeId={excludeId}
                 />
-                {needsTherapyRoom(fields) && (
+                {roomsFor(fields).length > 0 && (
                   <TherapyRoomSelect fields={fields} day={day} excludeId={excludeId} onChange={(room) => update(session.key, () => ({ therapyRoom: room }))} />
                 )}
               </div>

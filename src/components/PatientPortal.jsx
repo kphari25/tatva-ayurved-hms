@@ -1265,7 +1265,6 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                         <option value={30}>30 min</option>
                         <option value={45}>45 min</option>
                         <option value={60}>1 hour</option>
-                        <option value={75}>1 hour 15 min</option>
                         <option value={90}>1.5 hours</option>
                         <option value={120}>2 hours</option>
                       </select>
