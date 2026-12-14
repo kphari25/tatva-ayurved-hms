@@ -6,26 +6,9 @@ import PrintSectionModal from './PrintSectionModal';
 import { formatDateOnly } from '../lib/formatDate';
 import { fetchLatestDischargeSummary } from '../lib/dischargeSummary';
 import { loadDoctorsList, findDoctorInfo } from '../lib/doctors';
-import { fitToPageCss, fitToPageScript } from '../lib/printFit';
-import { escapeHtml as esc } from '../lib/escapeHtml';
-
-const HOSPITAL = {
-  name: 'Tatva Ayurved',
-  tagline: 'Ayurveda for Health & Happiness',
-  address: 'Thekkuveedu Lane, Kannur Road, Kozhikode',
-  phone: '9895112264, 0495 2766717',
-  email: 'info@tatvaayurved.com',
-  website: 'www.tatvaayurved.com',
-  regNo: 'BFHP03-C110100-00061-2025',
-};
+import { buildPrescriptionHTML } from '../lib/prescriptionPrint';
 
 const fmtDate = (d) => formatDateOnly(d);
-
-const pad = (n) => String(n).padStart(2, '0');
-const todayLabel = () => {
-  const d = new Date();
-  return formatDateOnly(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
-};
 
 // Read-only rollup of the structured medicine tables recorded for this
 // patient — OP Visit Log entries for OP patients, IP Daily Progress entries
@@ -119,19 +102,6 @@ const PrescriptionModal = ({ patient, onClose }) => {
   const previewEntries = allEntries;
 
   const buildPrintHTML = (entries, pageSize = 'A4') => {
-    // A5 is roughly half of A4 (148 x 210mm vs 210 x 297mm) — most
-    // prescriptions here are short enough to fit on it, so margins shrink
-    // to match rather than eating into the smaller page. .print-footer's
-    // fixed bottom/left/right must track the same numbers so it still lines
-    // up with the page's own margins once pinned to the bottom for print.
-    const pageMargin = pageSize === 'A5' ? { v: '10mm', h: '8mm' } : { v: '15mm', h: '12mm' };
-    // Printable height in mm. The sticky-footer body is sized to exactly this
-    // — never to 100vh, whose value in print differs between browsers — and
-    // shrunk to fit when the content is only slightly too tall (see
-    // lib/printFit.js), so the signature/address footer doesn't land alone
-    // on a second page.
-    const paperMm = pageSize === 'A5' ? { w: 148, h: 210 } : { w: 210, h: 297 };
-    const printableH = paperMm.h - 2 * parseFloat(pageMargin.v) - 4;
     // "Signed By" on the most recent entry that has one is who actually saw
     // the patient for this prescription — a closer match than the patient's
     // general assigned_doctor, which may be unset or belong to someone else.
@@ -153,162 +123,10 @@ const PrescriptionModal = ({ patient, onClose }) => {
     const sigDesignation = attendingInfo ? (attendingInfo.designation || '') : (printedIsAssigned ? doctorDesignation : '');
     const sigRegistration = attendingInfo ? (attendingInfo.registrationNumber || '') : (printedIsAssigned ? doctorRegistrationNumber : '');
 
-    const showDateColumn = entries.length > 1;
-    const rows = [];
-    entries.forEach(entry => {
-      (entry.medicine_items || []).forEach(item => {
-        if (!item.item_name) return;
-        rows.push({ ...item, date: entry.date });
-      });
+    return buildPrescriptionHTML({
+      patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate,
+      doctor: { name: attendingDoctor, designation: sigDesignation, registration: sigRegistration },
     });
-
-    const dates = entries.map(e => e.date).filter(Boolean).sort();
-    const dateLabel = dates.length === 0 ? ''
-      : dates.length === 1 || dates[0] === dates[dates.length - 1] ? fmtDate(dates[dates.length - 1])
-      : `${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}`;
-
-    const rowsHTML = rows.map((r, i) => `
-      <tr>
-        <td>${i + 1}</td>
-        ${showDateColumn ? `<td>${fmtDate(r.date)}</td>` : ''}
-        <td>${esc(r.item_name)}</td>
-        <td>${esc(r.dose)}</td>
-        <td>${esc(r.frequency)}</td>
-        <td>${esc(r.instructions)}</td>
-        <td>${esc(r.days)}</td>
-      </tr>
-    `).join('');
-
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <title>Prescription – ${esc(patientName)}</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    @media print { html { height: auto; } }
-    /* Sticky footer: body is a full-page-tall flex column, .page-content
-       (flex:1) soaks up whatever's left so .print-footer (signature +
-       address) always lands at the very bottom for a short prescription,
-       but for a long one that already fills (or overflows) the page,
-       .page-content simply can't grow any further and the footer follows
-       right after it — no fixed positioning, no guessed reserved padding,
-       so it never clips or overlaps either way, and the signature always
-       gets a full, generous gap above it rather than a cramped one. */
-    body { font-family: Arial, sans-serif; font-size: 14px; line-height: 1.4; color: #000; background: #fff; min-height: ${paperMm.h}mm; display: flex; flex-direction: column; }
-    ${fitToPageCss(printableH)}
-    .page-content { flex: 1 0 auto; }
-    @page { size: ${pageSize}; margin: ${pageMargin.v} ${pageMargin.h}; }
-    @media print { body { -webkit-print-color-adjust: exact; } }
-    /* A couple mm of its own padding on top of the page margin — the
-       right-aligned doctor's name otherwise sits flush against the exact
-       printable edge with zero slack, and print rendering can clip the
-       last character or two there even though it looks fine on screen. */
-    .print-footer { flex-shrink: 0; margin-top: 40px; padding: 0 3mm; break-inside: avoid; page-break-inside: avoid; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1a5f4e; padding-bottom: 10px; margin-bottom: 12px; }
-    .logo-block { min-width: 190px; }
-    .logo-block img { height: 64px; margin-bottom: 4px; }
-    .logo-block .brand { font-size: 21px; font-weight: bold; letter-spacing: 1px; color: #1a5f4e; }
-    .logo-block .tagline { font-size: 11px; color: #666; }
-    .patient-block { font-size: 14px; border-collapse: collapse; margin-left: auto; }
-    .patient-block td { padding: 0 0 4px; white-space: nowrap; }
-    .patient-block .info-label { font-weight: bold; text-align: left; padding-right: 6px; }
-    .patient-block .info-value { text-align: left; }
-    .title { text-align: center; font-size: 19px; font-weight: bold; text-decoration: underline; margin: 4px 0 14px; letter-spacing: 1px; }
-    table.grid { width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 14px; }
-    table.grid th, table.grid td { border: 1px solid #aaa; padding: 7px 9px; text-align: left; vertical-align: top; }
-    table.grid th { background: #f0f0f0; font-weight: bold; }
-    .section-title { font-weight: bold; font-size: 14px; margin-top: 14px; margin-bottom: 4px; }
-    .section-body { font-size: 14px; white-space: pre-line; }
-    .sig-block { text-align: right; margin-bottom: 20px; }
-    .sig-block .doctor-name { font-weight: bold; font-size: 14px; }
-    .sig-block .reg { font-size: 11px; color: #555; }
-    .sig-line { border-top: 1px solid #000; width: 200px; margin-top: 70px; margin-left: auto; }
-    .page-footer { text-align: center; font-size: 11px; color: #555; padding-top: 8px; }
-    .footer-bar { height: 6px; background: #1a5f4e; margin-top: 10px; }
-  </style>
-</head>
-<body>
-  <div class="page-content">
-  <div class="header">
-    <div class="logo-block">
-      <img src="/logo.png" alt="Tatva Ayurved" onerror="this.style.display='none'">
-      <div class="brand">TATVA AYURVED</div>
-      <div class="tagline">Ayurveda for Health &amp; Happiness</div>
-    </div>
-    <table class="patient-block">
-      <tr><td class="info-label">Name</td><td class="info-value">: ${esc(patientName)}</td></tr>
-      <tr><td class="info-label">Age &amp; Sex</td><td class="info-value">: ${esc(patient?.age || '—')} yrs, ${esc(patient?.gender || '—')}</td></tr>
-      <tr><td class="info-label">MRD No</td><td class="info-value">: ${esc(patient?.mrd_number || patient?.patient_number || '—')}</td></tr>
-      ${patient?.ip_number ? `<tr><td class="info-label">IP No</td><td class="info-value">: ${esc(patient.ip_number)}</td></tr>` : ''}
-      <tr><td class="info-label">Date</td><td class="info-value">: ${dateLabel || todayLabel()}</td></tr>
-    </table>
-  </div>
-
-  <div class="title">PRESCRIPTION</div>
-
-  <table class="grid">
-    <thead>
-      <tr>
-        <th style="width:36px;">Sl</th>
-        ${showDateColumn ? '<th style="width:90px;">Date</th>' : ''}
-        <th>Medicine</th>
-        <th style="width:110px;">Dose</th>
-        <th style="width:110px;">Frequency</th>
-        <th>Instructions</th>
-        <th style="width:56px;">Days</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHTML || `<tr><td colspan="${showDateColumn ? 7 : 6}" style="text-align:center;color:#888;">No medications recorded</td></tr>`}</tbody>
-  </table>
-
-  ${dischargeMedicines.length > 0 ? `
-    <div class="section-title">Advised on Discharge${dischargeDate ? ` (${fmtDate(dischargeDate)})` : ''}</div>
-    <table class="grid">
-      <thead>
-        <tr>
-          <th style="width:36px;">Sl</th>
-          <th>Medicine</th>
-          <th style="width:110px;">Dose</th>
-          <th style="width:110px;">Frequency</th>
-          <th>Instructions</th>
-          <th style="width:56px;">Days</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${dischargeMedicines.map((item, i) => `
-          <tr>
-            <td>${i + 1}</td>
-            <td>${esc(item.item_name)}</td>
-            <td>${esc(item.dose)}</td>
-            <td>${esc(item.frequency)}</td>
-            <td>${esc(item.instructions)}</td>
-            <td>${esc(item.days)}</td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  ` : ''}
-
-  </div>
-
-  <div class="print-footer">
-    <div class="sig-block">
-      <div class="sig-line"></div>
-      ${attendingDoctor ? `<p class="doctor-name" style="margin-top:4px;">Dr. ${esc(attendingDoctor)}</p>` : ''}
-      ${sigDesignation ? `<p class="reg">${esc(sigDesignation)}</p>` : ''}
-      ${sigRegistration ? `<p class="reg">Reg No: ${esc(sigRegistration)}</p>` : ''}
-      <p style="font-size:11px;">Signature of Physician</p>
-    </div>
-    <div class="footer-bar"></div>
-    <div class="page-footer">
-      ${HOSPITAL.address} &nbsp;|&nbsp; ${HOSPITAL.phone} &nbsp;|&nbsp; ${HOSPITAL.website}<br>
-      Reg No: ${HOSPITAL.regNo}
-    </div>
-  </div>
-${fitToPageScript({ printableMm: printableH, measureWidthMm: paperMm.w - 2 * parseFloat(pageMargin.h) })}
-</body>
-</html>`;
   };
 
   const printEntries = (entries) => {
@@ -488,7 +306,7 @@ ${fitToPageScript({ printableMm: printableH, measureWidthMm: paperMm.w - 2 * par
 
     {printPreviewHtml && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
-        <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col">
+        <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col">
           <div className="sticky top-0 bg-teal-600 text-white px-6 py-4 flex items-center justify-between rounded-t-xl">
             <div>
               <h2 className="text-xl font-bold">Print Preview</h2>
@@ -519,8 +337,8 @@ ${fitToPageScript({ printableMm: printableH, measureWidthMm: paperMm.w - 2 * par
               onLoad={handlePrintFromPreview}
               className="bg-white shadow-lg"
               style={printPageSize === 'A5'
-                ? { width: '559px', minHeight: '794px', border: 'none' }
-                : { width: '794px', minHeight: '1123px', border: 'none' }}
+                ? { width: '559px', height: '794px', flexShrink: 0, border: 'none' }
+                : { width: '794px', height: '1123px', flexShrink: 0, border: 'none' }}
             />
           </div>
         </div>
