@@ -1079,6 +1079,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                       <TextArea label="Clinical Findings" rows={2} value={visitForm.clinical_findings} onChange={v => setVisitForm(p => ({ ...p, clinical_findings: v }))} />
                       <MedicineTable
                         trackUsage
+                        doctorName={form.physician}
                         items={visitForm.medicine_items}
                         onChange={(items) => setVisitForm(p => ({ ...p, medicine_items: items, medication_notes: summarizeMedicineItems(items) }))}
                       />

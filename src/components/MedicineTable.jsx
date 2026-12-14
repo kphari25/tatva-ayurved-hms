@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Plus, Trash2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { hasPack, liquidStockLabel, mlValue, sellPerMl } from '../lib/liquidUsage';
 import { medicineForm, nextInstructions, STANDARD_INSTRUCTIONS } from '../lib/medicineInstructions';
+import { applyTemplate, autoTemplate, hasTemplateValues, removeTemplate, sameValues, templatesFor, templateSummary } from '../lib/medicineTemplates';
+import { useMedicineTemplates } from './useMedicineTemplates';
+import MedicineTemplatesDialog from './MedicineTemplatesDialog';
 
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
@@ -33,7 +36,11 @@ const stockLabel = (item) => {
 // trackUsage: daily-log contexts only — adds an internal "Used" column for
 // liquid items (those with a pack size set in Inventory) so partial-bottle use
 // is deducted from stock on save. Never printed or billed.
-const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsage = false }) => {
+// doctorName: the doctor on the sheet, whose medicine templates are offered.
+const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsage = false, doctorName = '' }) => {
+  const { templates, doctors, saveTemplate, deleteTemplate } = useMedicineTemplates(doctorName);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templateError, setTemplateError] = useState('');
   const [inventory, setInventory] = useState([]);
   const [loadingInventory, setLoadingInventory] = useState(true);
   const [openDropdown, setOpenDropdown] = useState(null);
@@ -116,15 +123,94 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
     return { ...row, med_form: form, instructions: nextInstructions(row.instructions, form) };
   };
 
+  const matchingTemplates = (name) => templatesFor(templates, name, doctors.map(d => d.key));
+
+  // Takes back what the previous medicine's template filled in.
+  const withoutTemplate = (row) =>
+    row.template_id ? removeTemplate(row, templates.find(t => t.id === row.template_id)) : row;
+
+  const withTemplate = (row) => {
+    const template = autoTemplate(matchingTemplates(row.item_name));
+    return template ? applyTemplate(row, template) : row;
+  };
+
+  // For a name typed in full rather than picked from the list.
+  const handleNameBlur = (rowId) => (e) => {
+    // Clicking a suggestion blurs the input first; that click does the filling.
+    if (dropdownRef.current?.contains(e.relatedTarget)) return;
+    const row = rows.find(r => r.id === rowId);
+    if (!row || row.template_id || !autoTemplate(matchingTemplates(row.item_name))) return;
+    setRows(rows.map(r => r.id === rowId ? withTemplate(r) : r));
+  };
+
+  const chooseTemplate = (rowId, templateId) => {
+    const template = templates.find(t => t.id === templateId);
+    if (!template) return;
+    setCustomRows(c => ({ ...c, [rowId]: false }));
+    setRows(rows.map(r => {
+      if (r.id !== rowId) return r;
+      const next = applyTemplate(withoutTemplate(r), template, { overwrite: true });
+      // A template without instructions leaves the standard ones in place.
+      return { ...next, instructions: next.instructions || nextInstructions('', next.med_form || medicineForm(next.item_name)) };
+    }));
+  };
+
+  // Saves the row's four fields as a new template, or over `id`.
+  const saveRowAsTemplate = async (row, id) => {
+    setTemplateError('');
+    try {
+      const savedId = await saveTemplate({ id, itemName: row.item_name, values: row, doctor: doctors[0] });
+      setRows(rows.map(r => r.id === row.id ? { ...r, template_id: savedId } : r));
+    } catch (e) {
+      console.error('Error saving medicine template:', e);
+      setTemplateError(`Could not save the template. ${e.message || ''}`);
+    }
+  };
+
+  const templateControls = (row) => {
+    const matches = matchingTemplates(row.item_name);
+    const current = matches.find(t => t.id === row.template_id && sameValues(t, row))
+      || matches.find(t => sameValues(t, row));
+    const mine = doctors.length > 0 ? matches.filter(t => t.doctor_key === doctors[0].key) : null;
+    // The row started from one of this doctor's templates and has been changed since.
+    const edited = mine && mine.find(t => t.id === row.template_id);
+    const canSave = mine && row.item_name.trim().length >= 2 && hasTemplateValues(row) && !mine.some(t => sameValues(t, row));
+    const severalDoctors = new Set(matches.map(t => t.doctor_key)).size > 1;
+    const linkClass = 'whitespace-nowrap text-[11px] font-medium text-teal-700 hover:underline';
+    return (
+      <>
+        {matches.length > 0 && (
+          <select
+            value={current?.id || ''}
+            onChange={e => chooseTemplate(row.id, e.target.value)}
+            aria-label="Template"
+            className="block w-full max-w-[220px] mt-1 px-1.5 py-1 border border-teal-200 bg-teal-50 rounded text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+          >
+            <option value="">Use a template…</option>
+            {matches.map(t => <option key={t.id} value={t.id}>{severalDoctors ? `${t.doctor_name}: ` : ''}{templateSummary(t)}</option>)}
+          </select>
+        )}
+        {canSave && (
+          <span className="flex flex-wrap gap-x-3 mt-0.5">
+            {edited && <button type="button" onClick={() => saveRowAsTemplate(row, edited.id)} className={linkClass}>Update template</button>}
+            <button type="button" onClick={() => saveRowAsTemplate(row)} className={linkClass} title={`Saved for ${doctors[0].name}`}>
+              {edited ? 'Save as new' : 'Save as template'}
+            </button>
+          </span>
+        )}
+      </>
+    );
+  };
+
   const handleNameChange = (rowId, value) => {
-    setRows(rows.map(r => r.id === rowId ? withInstructions({ ...r, item_name: value, item_code: '', mrp: 0, inventory_id: '', pack_size: 0, ml_used: '' }) : r));
+    setRows(rows.map(r => r.id === rowId ? withInstructions({ ...withoutTemplate(r), item_name: value, item_code: '', mrp: 0, inventory_id: '', pack_size: 0, ml_used: '' }) : r));
     openDropdownFor(rowId);
   };
 
   const handleSelectMedicine = (rowId, med) => {
     let updated = rows.map(r =>
       r.id === rowId
-        ? withInstructions({ ...r, item_name: med.item_name || med.item_code, item_code: med.item_code || '', mrp: Number(med.mrp) || 0, inventory_id: med.id, pack_size: hasPack(med) ? Number(med.pack_size) : 0, pack_unit: med.pack_unit || 'ml', ml_used: '' }, med)
+        ? withTemplate(withInstructions({ ...withoutTemplate(r), item_name: med.item_name || med.item_code, item_code: med.item_code || '', mrp: Number(med.mrp) || 0, inventory_id: med.id, pack_size: hasPack(med) ? Number(med.pack_size) : 0, pack_unit: med.pack_unit || 'ml', ml_used: '' }, med))
         : r
     );
     if (updated[updated.length - 1].id === rowId) updated = [...updated, emptyRow()];
@@ -188,14 +274,36 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
     <div ref={containerRef}>
       <div className="flex items-center justify-between mb-1">
         <label className="block text-sm font-semibold text-gray-700">{label}</label>
-        <button
-          type="button"
-          onClick={() => setRows([...rows, emptyRow()])}
-          className="flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 hover:bg-teal-50 px-2 py-1 rounded"
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Row
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowTemplates(true)}
+            disabled={doctors.length === 0}
+            title={doctors.length === 0 ? 'Choose a doctor to use medicine templates' : `Templates of ${doctors.map(d => d.name).join(', ')}`}
+            className="flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 hover:bg-teal-50 px-2 py-1 rounded disabled:opacity-50 disabled:hover:bg-transparent"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" /> Templates
+          </button>
+          <button
+            type="button"
+            onClick={() => setRows([...rows, emptyRow()])}
+            className="flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 hover:bg-teal-50 px-2 py-1 rounded"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Row
+          </button>
+        </div>
       </div>
+      {templateError && <p className="text-xs text-red-600 mb-1">{templateError}</p>}
+      {showTemplates && doctors.length > 0 && (
+        <MedicineTemplatesDialog
+          doctors={doctors}
+          templates={templates}
+          inventory={inventory}
+          saveTemplate={saveTemplate}
+          deleteTemplate={deleteTemplate}
+          onClose={() => setShowTemplates(false)}
+        />
+      )}
       <div className="overflow-x-auto border border-gray-200 rounded-lg">
         <table className="w-full text-sm">
           <thead className="bg-gray-50">
@@ -229,11 +337,13 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
                       onChange={e => handleNameChange(row.id, e.target.value)}
                       onFocus={() => openDropdownFor(row.id)}
                       onKeyDown={advanceWithinRow(row.id, 'item_name')}
+                      onBlur={handleNameBlur(row.id)}
                       ref={el => { fieldRefs.current[`${row.id}_item_name`] = el; }}
                       placeholder="Search medicine…"
                       className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-teal-500 outline-none"
                     />
                     {status && <span className={`block text-[11px] mt-0.5 ${status.className}`}>{status.text}</span>}
+                    {templateControls(row)}
                     {openDropdown === row.id && row.item_name.length >= 2 && dropdownRect && createPortal(
                       <div
                         ref={dropdownRef}

@@ -1518,6 +1518,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
             <div className="space-y-6">
               <MedicineTable
                 label="Advise on Discharge — Internal Medicines"
+                doctorName={form.doctor_in_charge}
                 items={form.discharge_internal_medicines}
                 onChange={v => set('discharge_internal_medicines', v)}
               />
