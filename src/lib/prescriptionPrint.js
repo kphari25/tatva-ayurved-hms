@@ -91,6 +91,17 @@ export const buildPrescriptionHTML = ({
     @media print { body { min-height: ${availableMm}mm; } }
     @page { size: ${pageSize}; margin: ${paper.v}mm ${paper.m}mm; }
     .page-content { flex: 1 0 auto; }
+    /* Longer prescriptions: one box per printed page (see printFill.js), the
+       footer pushed to the bottom of the last one. */
+    body.paged { display: block; }
+    .sheet { display: flex; flex-direction: column; height: ${availableMm}mm; break-after: page; page-break-after: always; }
+    .sheet:last-of-type { break-after: auto; page-break-after: auto; }
+    .sheet > * { flex-shrink: 0; }
+    .sheet .print-footer { margin-top: auto; }
+    .sheet.measure { height: auto; }
+    .sheet.measure .print-footer { margin-top: 16px; }
+    @media screen { .sheet + .sheet { margin-top: ${2 * paper.v}mm; } }
+    @media print { body.paged { min-height: 0; } }
     .header { display: flex; justify-content: space-between; align-items: center; gap: 4mm; border-bottom: 3px solid #1a5f4e; padding-bottom: 3mm; margin-bottom: 3mm; }
     /* logo.png has a wide empty margin around the mark; crop to the artwork. */
     .logo { width: ${paper.logo}mm; height: ${(paper.logo * 355 / 600).toFixed(2)}mm; overflow: hidden; flex-shrink: 0; }
