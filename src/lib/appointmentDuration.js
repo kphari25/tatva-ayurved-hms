@@ -1,12 +1,14 @@
 // Appointments store a start `time` ("HH:MM") and, when entered, a
 // `duration_minutes`. Older ones have no duration, so fall back by type:
 // therapy sessions run longer than consultations / follow-ups.
-export const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120, 180];
+export const SESSION_MINUTES = 75; // one therapy session: 1 hour 15 minutes
+export const DURATION_OPTIONS = [15, 30, 45, 60, SESSION_MINUTES, 90, 120, 180];
+
+// Anything that isn't a consultation or follow-up is a therapy session.
+export const isTherapyType = (type) => !/consult|follow/i.test(type || '');
 
 export const defaultDurationFor = (type) => {
-  const t = (type || '').toLowerCase();
-  if (t.includes('consult') || t.includes('follow')) return 30;
-  return 60;
+  return isTherapyType(type) ? SESSION_MINUTES : 30;
 };
 
 export const durationOf = (apt) => {
