@@ -17,8 +17,8 @@ const todayLabel = () => {
 
 // A5 is roughly half of A4, so margins, logo and base type are smaller there.
 const PAPER = {
-  A4: { w: 210, h: 297, v: 12, m: 12, logo: 78, font: 14 },
-  A5: { w: 148, h: 210, v: 8, m: 8, logo: 52, font: 12 },
+  A4: { w: 210, h: 297, v: 12, m: 12, logo: 78, font: 14, procedures: 35 },
+  A5: { w: 148, h: 210, v: 8, m: 8, logo: 52, font: 12, procedures: 22 },
 };
 
 // Column widths in %, with and without the Date column. Percentages, not
@@ -47,7 +47,7 @@ const table = (items, withDate) => {
 };
 
 export const buildPrescriptionHTML = ({
-  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {},
+  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {}, procedures = '',
 }) => {
   const paper = PAPER[pageSize] || PAPER.A4;
   const widthMm = paper.w - 2 * paper.m;
@@ -118,6 +118,10 @@ export const buildPrescriptionHTML = ({
     table.grid th { background: #f0f0f0; font-weight: bold; }
     table.grid tbody td { padding-top: calc(${sized(6)} + var(--rp, 0px)); padding-bottom: calc(${sized(6)} + var(--rp, 0px)); }
     table.grid tr { break-inside: avoid; page-break-inside: avoid; }
+    /* Procedures the doctor decides on after examining the patient: typed text,
+       or an empty box to write in by hand. */
+    .procedures { margin-top: 10px; break-inside: avoid; page-break-inside: avoid; }
+    .procedures .box { border: 1px solid #aaa; min-height: ${paper.procedures}mm; margin-top: 4px; padding: 6px 8px; font-size: ${soft(paper.font)}; white-space: pre-wrap; overflow-wrap: break-word; }
     .section-title { font-weight: bold; font-size: ${sized(paper.font)}; margin-top: 10px; }
     /* A little padding of its own: the right-aligned doctor's name otherwise
        sits against the printable edge, where it can be clipped. */
@@ -148,6 +152,10 @@ export const buildPrescriptionHTML = ({
   ${dischargeMedicines.length > 0 ? `
   <div class="section-title">Advised on Discharge${dischargeDate ? ` (${fmtDate(dischargeDate)})` : ''}</div>
   ${table(dischargeMedicines, false)}` : ''}
+  <div class="procedures">
+    <div class="section-title" style="margin-top:0;">Procedures Advised</div>
+    <div class="box">${esc(String(procedures || '').trim())}</div>
+  </div>
   </div>
 
   <div class="print-footer">
