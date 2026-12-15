@@ -39,6 +39,7 @@ export const buildChargeLines = (d) => {
     line('Bystander Diet', ip ? num(d.bystander_mess_per_day) * diet.bystander : 0, ip ? diet.bystander : 0),
     // The rest appear only when an amount has been entered.
     line('Nursing Fees', num(d.nursing_fees), stayDays),
+    line('Laundry Charges', ip ? num(d.laundry_charges) : 0),
     line('Consultation Fee', num(d.consultation_fees)),
     line('Lab Test Charges', num(d.lab_test_charges)),
     ...(d.additional_charges || []).map(c => line(c.label || 'Additional Charge', num(c.amount))),

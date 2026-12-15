@@ -171,6 +171,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         'Lab Charges': parseFloat(invoice.lab_test_charges) || 0,
         'Doctor Fees': parseFloat(invoice.doctor_fees) || 0,
         'Nursing Fees': parseFloat(invoice.nursing_fees) || 0,
+        'Laundry Charges': parseFloat(invoice.laundry_charges) || 0,
         GST: parseFloat(invoice.gst_amount) || 0,
         Discount: parseFloat(invoice.discount) || 0,
         'Total Amount': parseFloat(invoice.total_amount) || 0,
