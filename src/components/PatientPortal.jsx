@@ -735,6 +735,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
               <option value="all">All Categories</option>
               <option value="General">General</option>
               <option value="PNC">PNC</option>
+              <option value="Online Consultation">Online Consultation</option>
             </select>
           </div>
 
@@ -871,10 +872,11 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                         value={patient.patient_category || 'General'}
                         onChange={(e) => handleCategoryChange(patient, e.target.value)}
                         title="Change patient category"
-                        className={`px-2 py-1 text-xs rounded-full font-semibold border-0 cursor-pointer focus:ring-2 focus:ring-teal-500 outline-none ${patient.patient_category === 'PNC' ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
+                        className={`px-2 py-1 text-xs rounded-full font-semibold border-0 cursor-pointer focus:ring-2 focus:ring-teal-500 outline-none ${patient.patient_category === 'PNC' ? 'bg-pink-100 text-pink-700' : patient.patient_category === 'Online Consultation' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}
                       >
                         <option value="General">General</option>
                         <option value="PNC">PNC</option>
+                        <option value="Online Consultation">Online Consultation</option>
                       </select>
                     </td>
                     <td className="px-3 xl:px-4 py-3">
