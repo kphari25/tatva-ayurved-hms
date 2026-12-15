@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity, Trash } from 'lucide-react';
+import { Calendar, Plus, X, Trash2, Pencil, ChevronLeft, ChevronRight, Clock, User, LayoutGrid, List, BarChart3, Search, Activity, Trash, MessageCircle } from 'lucide-react';
 import { collection, getDocs, query, where, updateDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { APPOINTMENT_BUCKETS, bucketForAppointment, APPOINTMENT_TYPE_COLORS, APPOINTMENT_TYPE_OPTIONS } from '../lib/appointmentBuckets';
@@ -13,6 +13,7 @@ import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
 import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
+import TherapistScheduleMessageModal from './TherapistScheduleMessageModal';
 import AppointmentDeletionLog from './AppointmentDeletionLog';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
@@ -729,6 +730,7 @@ const AppointmentScheduling = ({ isAdmin }) => {
   const [saving, setSaving] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [showToday, setShowToday] = useState(false);
+  const [showScheduleMessage, setShowScheduleMessage] = useState(false);
   const closeToday = useCallback(() => setShowToday(false), []);
   const [editingAppointment, setEditingAppointment] = useState(null);
   const [outcomeRangeMode, setOutcomeRangeMode] = useState('month');
@@ -1169,6 +1171,13 @@ const AppointmentScheduling = ({ isAdmin }) => {
                   Jump to today
                 </button>
               )}
+              <button
+                onClick={() => setShowScheduleMessage(true)}
+                className="flex items-center gap-1 ml-2 px-3 py-1 text-xs font-medium text-green-700 border border-green-600 rounded-lg hover:bg-green-50"
+                title="Build one WhatsApp message with every therapist's schedule for this day"
+              >
+                <MessageCircle className="w-3.5 h-3.5" /> Therapist schedule
+              </button>
             </div>
             <button onClick={() => shiftDate(1)} className="p-2 rounded-lg hover:bg-gray-100 text-gray-600">
               <ChevronRight className="w-5 h-5" />
@@ -1303,6 +1312,15 @@ const AppointmentScheduling = ({ isAdmin }) => {
             </div>
           </div>
         </>
+      )}
+
+      {showScheduleMessage && (
+        <TherapistScheduleMessageModal
+          date={selectedDate}
+          appointments={appointments}
+          therapists={therapists}
+          onClose={() => setShowScheduleMessage(false)}
+        />
       )}
 
       {showToday && (
