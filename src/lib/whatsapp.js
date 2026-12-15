@@ -140,6 +140,10 @@ export const sendAppointmentWhatsApp = (phone, patientName, d) => sendTemplate(p
 // then every WhatsApp action stays the one-click wa.me chat.
 export const whatsappApiEnabled = import.meta.env.VITE_WHATSAPP_API_ENABLED === 'true';
 
+// Messaging a doctor when their appointments change needs the doctor_schedule_update
+// template approved and VITE_WHATSAPP_DOCTOR_SCHEDULE_ENABLED=true set in Vercel.
+export const doctorScheduleEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_DOCTOR_SCHEDULE_ENABLED === 'true';
+
 // The invoice-copy (PDF) option is shown only after the invoice_copy template is
 // approved and VITE_WHATSAPP_INVOICE_PDF_ENABLED=true is set in Vercel.
 export const invoicePdfEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_INVOICE_PDF_ENABLED === 'true';
