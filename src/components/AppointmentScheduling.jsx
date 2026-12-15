@@ -14,6 +14,7 @@ import { createAppointments } from '../lib/createAppointments';
 import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
 import TherapistScheduleMessageModal from './TherapistScheduleMessageModal';
+import { notifyDoctorsOfChange } from '../lib/doctorScheduleNotify';
 import AppointmentDeletionLog from './AppointmentDeletionLog';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
@@ -731,6 +732,7 @@ const AppointmentScheduling = ({ isAdmin }) => {
   const [showModal, setShowModal] = useState(false);
   const [showToday, setShowToday] = useState(false);
   const [showScheduleMessage, setShowScheduleMessage] = useState(false);
+  const [doctorNotice, setDoctorNotice] = useState('');
   const closeToday = useCallback(() => setShowToday(false), []);
   const [editingAppointment, setEditingAppointment] = useState(null);
   const [outcomeRangeMode, setOutcomeRangeMode] = useState('month');
@@ -865,6 +867,14 @@ const AppointmentScheduling = ({ isAdmin }) => {
           }
         }
       }
+      // Doctors are told of a new or moved appointment; this runs alongside, not before, the save finishing.
+      const stored = editingAppointment;
+      Promise.all(bookings.map((b, i) => notifyDoctorsOfChange({
+        before: i === 0 ? stored : null,
+        after: toPayload(b),
+        doctors,
+        today: todayISO(),
+      }))).then(notes => setDoctorNotice(notes.filter(Boolean).join(' ')));
       setShowModal(false);
       setEditingAppointment(null);
       await loadAllAppointments();
@@ -1003,6 +1013,13 @@ const AppointmentScheduling = ({ isAdmin }) => {
           </button>
         </div>
       </div>
+
+      {doctorNotice && (
+        <div className="mb-4 flex items-start justify-between gap-3 px-4 py-3 bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg">
+          <span>{doctorNotice}</span>
+          <button onClick={() => setDoctorNotice('')} aria-label="Dismiss" className="shrink-0 hover:text-amber-950"><X className="w-4 h-4" /></button>
+        </div>
+      )}
 
       {view === 'live' && <TherapistLiveBoard therapists={therapists} />}
 
