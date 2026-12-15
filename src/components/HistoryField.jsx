@@ -42,8 +42,9 @@ const HistoryField = (props) => {
   const hasText = !!String(value || '').trim();
   const originalOpen = correcting.original || written === today || (!hasText && updates.length === 0);
   const addedToday = updates.some(u => u.date === today && (u.by === author || !String(u.text).trim()));
-  // Text being written today needs no update of its own.
-  const canAdd = !addedToday && !(written === today && hasText) && (hasText || updates.length > 0);
+  // Offered as soon as there is something to add to, even on the day it was
+  // written: a treatment given later that day can be noted separately.
+  const canAdd = !addedToday && (hasText || updates.length > 0);
 
   const changeOriginal = (text) => {
     onChange(text);
