@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Receipt, Search, Download, Printer, Eye, Filter, Calendar, IndianRupee, TrendingUp, Plus, UserRound, ShoppingBag, X, MessageCircle } from 'lucide-react';
+import { Receipt, Search, Download, Printer, Eye, Filter, Calendar, IndianRupee, TrendingUp, Plus, UserRound, ShoppingBag, X, MessageCircle, ClipboardList } from 'lucide-react';
 import { collection, getDocs, query, orderBy, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import * as XLSX from 'xlsx';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import InvoiceModal from './InvoiceModal';
 import MedicineSaleModal from './MedicineSaleModal';
+import InternalUseModal from './InternalUseModal';
+import InternalUseTab from './InternalUseTab';
+import { INTERNAL_USE_LABEL } from '../lib/internalUse';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { formatDateOnly } from '../lib/formatDate';
 import { buildInvoicePrintHTML } from '../lib/invoicePrint';
@@ -23,6 +26,7 @@ import { cancelBill, receiveBillPayment } from '../lib/billing';
 const TABS = [
   { id: 'invoices', label: 'Patient Invoices' },
   { id: 'medicine', label: 'Medicine Bills' },
+  { id: 'internal', label: INTERNAL_USE_LABEL },
   { id: 'advances', label: 'Patient Advances' },
 ];
 
@@ -45,6 +49,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
   const [isDischargeInvoice, setIsDischargeInvoice] = useState(false);
   const [showNewInvoiceChooser, setShowNewInvoiceChooser] = useState(false);
   const [showMedicineSale, setShowMedicineSale] = useState(false);
+  const [showInternalUse, setShowInternalUse] = useState(false);
   const [patientPickerSearch, setPatientPickerSearch] = useState('');
   const [printPreviewInvoice, setPrintPreviewInvoice] = useState(null);
   const [useLetterheadPrint, setUseLetterheadPrint] = useState(false);
@@ -383,6 +388,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       </div>
 
       {tab === 'medicine' && <MedicineBillsTab />}
+      {tab === 'internal' && <InternalUseTab />}
       {tab === 'advances' && <AdvancesTab patients={patients} />}
 
       {tab === 'invoices' && (<>
@@ -750,7 +756,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       {/* New Invoice Type Chooser */}
       {showNewInvoiceChooser && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl p-6">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold text-gray-800">New Invoice</h2>
               <button onClick={() => setShowNewInvoiceChooser(false)} className="p-2 hover:bg-gray-100 rounded-lg">
@@ -758,7 +764,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
               </button>
             </div>
             <p className="text-sm text-gray-500 mb-5">Choose the type of invoice to generate:</p>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-3 gap-4">
               <button
                 onClick={() => {
                   setShowNewInvoiceChooser(false);
@@ -788,6 +794,21 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                 <div className="text-center">
                   <div className="font-semibold text-gray-800">Medicine Sale</div>
                   <div className="text-xs text-gray-500 mt-1">Direct medicine billing for walk-in customers or patients</div>
+                </div>
+              </button>
+              <button
+                onClick={() => {
+                  setShowNewInvoiceChooser(false);
+                  setShowInternalUse(true);
+                }}
+                className="flex flex-col items-center gap-3 p-6 border-2 border-gray-200 rounded-xl hover:border-amber-500 hover:bg-amber-50 transition-all group"
+              >
+                <div className="w-14 h-14 bg-amber-100 group-hover:bg-amber-200 rounded-full flex items-center justify-center transition-colors">
+                  <ClipboardList className="w-7 h-7 text-amber-600" />
+                </div>
+                <div className="text-center">
+                  <div className="font-semibold text-gray-800">{INTERNAL_USE_LABEL}</div>
+                  <div className="text-xs text-gray-500 mt-1">Medicines taken from stock for the clinic's own use, at MRP with no GST</div>
                 </div>
               </button>
             </div>
@@ -945,6 +966,11 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
           onClose={() => setShowMedicineSale(false)}
           onSave={() => loadInvoices()}
         />
+      )}
+
+      {showInternalUse && (
+        // Shows its own print preview after saving and closes with it, like Medicine Sale.
+        <InternalUseModal onClose={() => setShowInternalUse(false)} />
       )}
     </div>
   );

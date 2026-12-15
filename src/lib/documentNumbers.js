@@ -34,6 +34,19 @@ const highestUsed = async () => {
   return Math.max(max, invSnap.size, saleSnap.size);
 };
 
+// Internal Use bills have a series of their own ("IU0001"), kept in the same
+// counter document, so they never use up a number of the invoice / bill series.
+export const reserveNextInternalUseNumber = async () => {
+  const value = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(COUNTER_DOC);
+    const stored = snap.exists() ? snap.data().internal_use_next : undefined;
+    const current = Number.isFinite(stored) ? stored : 1;
+    tx.set(COUNTER_DOC, { internal_use_next: current + 1 }, { merge: true });
+    return current;
+  });
+  return `IU${String(value).padStart(4, '0')}`;
+};
+
 // Read-only look at the number the next save would get — for "Preview &
 // Print" before saving. Not reserved: the printout is marked DRAFT.
 export const peekNextDocumentNumber = async () => {
