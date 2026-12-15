@@ -10,7 +10,7 @@
 // Return counts for older periods can under-count patients who have visited
 // again since — checked-in appointments are the only per-visit history.
 
-export const PATIENT_CATEGORIES = ['General', 'PNC'];
+export const PATIENT_CATEGORIES = ['General', 'PNC', 'Online Consultation'];
 
 // PNC patients are found two ways: an explicit Patient Category of "PNC", or
 // a diagnosis (case sheet / discharge summary) mentioning PNC or post natal.

@@ -514,6 +514,7 @@ const PatientRegistrationNew = ({ patient, prefillData, onClose, onSuccess, retu
                 >
                   <option value="General">General</option>
                   <option value="PNC">PNC (Post-Natal Care)</option>
+                  <option value="Online Consultation">Online Consultation</option>
                 </select>
               </div>
 
