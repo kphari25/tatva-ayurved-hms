@@ -808,7 +808,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                 </div>
                 <div className="text-center">
                   <div className="font-semibold text-gray-800">{INTERNAL_USE_LABEL}</div>
-                  <div className="text-xs text-gray-500 mt-1">Medicines taken from stock for the clinic's own use, at MRP with no GST</div>
+                  <div className="text-xs text-gray-500 mt-1">Medicine taken from stock for treatment purpose, at MRP with no CGST/GST</div>
                 </div>
               </button>
             </div>

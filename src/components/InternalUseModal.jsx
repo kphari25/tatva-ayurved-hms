@@ -99,7 +99,7 @@ const InternalUseModal = ({ onClose, onSave }) => {
               <ClipboardList className="w-6 h-6" />
               <div>
                 <h2 className="text-2xl font-bold">{INTERNAL_USE_LABEL}</h2>
-                <p className="text-teal-100 text-sm">Medicines taken from stock for the clinic's own use. Valued at MRP, no GST.</p>
+                <p className="text-teal-100 text-sm">Medicine taken from stock for treatment purpose, at MRP with no CGST/GST</p>
               </div>
             </div>
             <button onClick={onClose} className="hover:bg-teal-700 p-2 rounded" aria-label="Close"><X className="w-6 h-6" /></button>
