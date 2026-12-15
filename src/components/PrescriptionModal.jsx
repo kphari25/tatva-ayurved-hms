@@ -31,6 +31,10 @@ const PrescriptionModal = ({ patient, onClose }) => {
   const [doctorDesignation, setDoctorDesignation] = useState('');
   const [doctorRegistrationNumber, setDoctorRegistrationNumber] = useState('');
   const [printPageSize, setPrintPageSize] = useState('A4');
+  // Procedures the doctor decides on after examining the patient. Printed in
+  // their own box; left empty, the box prints blank to write in by hand. Not
+  // stored, so it applies to the prescriptions printed while this window is open.
+  const [procedures, setProcedures] = useState('');
   const [loading, setLoading] = useState(true);
   const [showPrintOptions, setShowPrintOptions] = useState(false);
   // Print preview — in-page iframe printed via its own contentWindow, same
@@ -124,7 +128,7 @@ const PrescriptionModal = ({ patient, onClose }) => {
     const sigRegistration = attendingInfo ? (attendingInfo.registrationNumber || '') : (printedIsAssigned ? doctorRegistrationNumber : '');
 
     return buildPrescriptionHTML({
-      patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate,
+      patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate, procedures,
       doctor: { name: attendingDoctor, designation: sigDesignation, registration: sigRegistration },
     });
   };
@@ -211,6 +215,18 @@ const PrescriptionModal = ({ patient, onClose }) => {
               ? 'Automatically compiled from the Medication table entered in IP Daily Progress. Choose which day (or all days) to print above.'
               : 'Automatically compiled from the Medication table entered in every OP Visit Log entry. Choose which visit (or all visits) to print above.'}
           </p>
+
+          <div className="mb-4">
+            <label className="block text-sm font-semibold text-gray-700 mb-1" htmlFor="rx-procedures">Procedures Advised</label>
+            <textarea
+              id="rx-procedures"
+              rows={3}
+              value={procedures}
+              onChange={e => setProcedures(e.target.value)}
+              placeholder="Procedures to be done after examining the patient. Leave empty to print a blank box to write in."
+              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
+            />
+          </div>
 
           {loading ? (
             <div className="text-center py-10 text-gray-400">Loading prescription…</div>
