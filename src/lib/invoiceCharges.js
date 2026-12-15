@@ -12,21 +12,33 @@ const line = (label, amount, days = null, extra = {}) => {
   return { label, amount, days: days > 0 ? days : null, rate: exact ? perDay : null, ...extra };
 };
 
+// Days of diet for the patient and for the bystander, counted separately since
+// a bystander often eats fewer meals. Invoices saved before that kept a single
+// `mess_days` for both.
+export const dietDays = (d) => {
+  const shared = num(d.mess_days);
+  return {
+    patient: d.patient_mess_days === undefined ? shared : num(d.patient_mess_days),
+    bystander: d.bystander_mess_days === undefined ? shared : num(d.bystander_mess_days),
+  };
+};
+
 export const buildChargeLines = (d) => {
   const ip = d.invoice_type === 'IP';
   const stayDays = ip ? num(d.days) : 0;
   const treatments = d.treatment_items || [];
   const treatmentDays = new Set(treatments.map(t => t.date).filter(Boolean)).size;
-  const dietPerDay = num(d.patient_mess_per_day) + num(d.bystander_mess_per_day);
+  const diet = dietDays(d);
 
   return [
     line('Registration Fee', num(d.registration_fee), null, { alreadyPaid: !!d.reg_fee_already_paid }),
     line(d.room_type ? `Room Rent (${d.room_type})` : 'Room Rent', num(d.room_rent) * stayDays, stayDays),
     line("Doctor's Fees", num(d.doctor_fees), stayDays),
     line('Treatment Charges', sum(treatments, 'price'), treatmentDays),
-    line('Diet Charges', ip ? dietPerDay * num(d.mess_days) : 0, ip ? num(d.mess_days) : 0),
+    line('Patient Diet', ip ? num(d.patient_mess_per_day) * diet.patient : 0, ip ? diet.patient : 0),
+    line('Bystander Diet', ip ? num(d.bystander_mess_per_day) * diet.bystander : 0, ip ? diet.bystander : 0),
     // The rest appear only when an amount has been entered.
-    line('Nursing Fees', num(d.nursing_fees)),
+    line('Nursing Fees', num(d.nursing_fees), stayDays),
     line('Consultation Fee', num(d.consultation_fees)),
     line('Lab Test Charges', num(d.lab_test_charges)),
     ...(d.additional_charges || []).map(c => line(c.label || 'Additional Charge', num(c.amount))),

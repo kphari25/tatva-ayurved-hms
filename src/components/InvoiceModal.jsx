@@ -16,6 +16,7 @@ import { previewIframeStyle } from '../lib/printPreviewSize';
 import { buildChargeLines } from '../lib/invoiceCharges';
 
 const DOCTOR_FEE_PER_DAY = 200;
+const NURSING_FEE_PER_DAY = 150;
 
 const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultationFee = 0, offerCheckout = false }) => {
   const isRegistrationInvoice = registrationFee > 0;
@@ -119,7 +120,10 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     admission_date: patient?.admission_date || '',
     discharge_date: '',
     days: 0,
-    mess_days: 0,
+    // Diet days are counted separately: a bystander may not eat every meal the
+    // patient does.
+    patient_mess_days: 0,
+    bystander_mess_days: 0,
     patient_meals: { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 },
     bystander_meals: { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 },
     gst_percentage: 0,
@@ -150,6 +154,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   const calcMessTotal = (meals) =>
     Object.values(meals).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
 
+  const messDaysOf = (tab) => parseFloat(formData[`${tab}_mess_days`]) || 0;
+  const calcDietCharges = () =>
+    calcMessTotal(formData.patient_meals) * messDaysOf('patient') +
+    calcMessTotal(formData.bystander_meals) * messDaysOf('bystander');
+
   const calcStayDays = (admissionDate, dischargeDate) => {
     if (!admissionDate || !dischargeDate) return null;
     const admission = new Date(admissionDate);
@@ -158,13 +167,14 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     return Math.max(1, Math.round((discharge - admission) / (1000 * 60 * 60 * 24)));
   };
 
-  // The doctor's fee is a fixed per-day rate for IP stays — always kept in
-  // sync with the current "Days" value so they never drift out of date when the
-  // stay length changes, the same way "Days" itself tracks the admission/discharge dates.
+  // The doctor's and nursing fees are fixed per-day rates for IP stays — always
+  // kept in sync with the current "Days" value so they never drift out of date
+  // when the stay length changes, the same way "Days" itself tracks the
+  // admission/discharge dates.
   const applyAutoFees = (data) => {
     if (invoiceType !== 'IP') return data;
     const days = parseFloat(data.days) || 0;
-    return { ...data, doctor_fees: days * DOCTOR_FEE_PER_DAY };
+    return { ...data, doctor_fees: days * DOCTOR_FEE_PER_DAY, nursing_fees: days * NURSING_FEE_PER_DAY };
   };
 
   const handleStayDateChange = (field, value) => {
@@ -172,7 +182,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     const stayDays = calcStayDays(updated.admission_date, updated.discharge_date);
     if (stayDays !== null) {
       updated.days = stayDays;
-      updated.mess_days = stayDays;
+      updated.patient_mess_days = stayDays;
+      updated.bystander_mess_days = stayDays;
     }
     setFormData(applyAutoFees(updated));
   };
@@ -208,8 +219,10 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         const stayDays = calcStayDays(updated.admission_date, updated.discharge_date);
         if (stayDays !== null) {
           updated.days = stayDays;
-          updated.mess_days = stayDays;
+          updated.patient_mess_days = stayDays;
+          updated.bystander_mess_days = stayDays;
           updated.doctor_fees = stayDays * DOCTOR_FEE_PER_DAY;
+          updated.nursing_fees = stayDays * NURSING_FEE_PER_DAY;
         }
         return updated;
       });
@@ -325,10 +338,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         admission_date: invoiceType === 'IP' ? formData.admission_date : '',
         discharge_date: invoiceType === 'IP' ? formData.discharge_date : '',
         days: invoiceType === 'IP' ? parseFloat(formData.days) || 0 : 0,
-        mess_days: invoiceType === 'IP' ? parseFloat(formData.mess_days) || 0 : 0,
+        patient_mess_days: invoiceType === 'IP' ? parseFloat(formData.patient_mess_days) || 0 : 0,
+        bystander_mess_days: invoiceType === 'IP' ? parseFloat(formData.bystander_mess_days) || 0 : 0,
         patient_mess_per_day: invoiceType === 'IP' ? calcMessTotal(formData.patient_meals) : 0,
         bystander_mess_per_day: invoiceType === 'IP' ? calcMessTotal(formData.bystander_meals) : 0,
-        mess_charges: invoiceType === 'IP' ? (calcMessTotal(formData.patient_meals) + calcMessTotal(formData.bystander_meals)) : 0,
+        mess_charges: invoiceType === 'IP' ? calcDietCharges() : 0,
         patient_meals: invoiceType === 'IP' ? formData.patient_meals : null,
         bystander_meals: invoiceType === 'IP' ? formData.bystander_meals : null,
         registration_fee: parseFloat(formData.registration_fee) || 0,
@@ -462,7 +476,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
       admission_date: formData.admission_date,
       discharge_date: formData.discharge_date,
       days: parseFloat(formData.days) || 0,
-      mess_days: parseFloat(formData.mess_days) || 0,
+      patient_mess_days: parseFloat(formData.patient_mess_days) || 0,
+      bystander_mess_days: parseFloat(formData.bystander_mess_days) || 0,
       patient_mess_per_day: calcMessTotal(formData.patient_meals),
       bystander_mess_per_day: calcMessTotal(formData.bystander_meals),
       gross_total: calculateGross(),
@@ -758,7 +773,9 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nursing Fees (₹)
+                    Nursing Fees (₹) {invoiceType === 'IP' && (
+                      <span className="text-xs font-normal text-teal-600">(auto: ₹{NURSING_FEE_PER_DAY}/day × {formData.days || 0})</span>
+                    )}
                   </label>
                   <input
                     type="number"
@@ -896,11 +913,11 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                       </button>
                     </div>
                     <div className="flex items-center gap-2">
-                      <label className="text-sm font-medium text-gray-700">Days:</label>
+                      <label className="text-sm font-medium text-gray-700">{messTab === 'patient' ? 'Patient' : 'Bystander'} days:</label>
                       <input
                         type="number"
-                        value={formData.mess_days}
-                        onChange={(e) => setFormData({ ...formData, mess_days: e.target.value })}
+                        value={formData[`${messTab}_mess_days`]}
+                        onChange={(e) => setFormData({ ...formData, [`${messTab}_mess_days`]: e.target.value })}
                         className="w-20 px-2 py-1 border border-gray-300 rounded-lg text-sm"
                         placeholder="0"
                         min="0"
@@ -932,8 +949,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                           </div>
                           <div className="mt-3 text-right text-sm text-gray-600">
                             Daily total: <span className="font-semibold text-teal-700">₹{calcMessTotal(formData[`${tab}_meals`]).toFixed(2)}</span>
-                            {formData.mess_days > 0 && (
-                              <span className="ml-2">× {formData.mess_days} days = <span className="font-bold text-gray-800">₹{(calcMessTotal(formData[`${tab}_meals`]) * formData.mess_days).toFixed(2)}</span></span>
+                            {messDaysOf(tab) > 0 && (
+                              <span className="ml-2">× {messDaysOf(tab)} days = <span className="font-bold text-gray-800">₹{(calcMessTotal(formData[`${tab}_meals`]) * messDaysOf(tab)).toFixed(2)}</span></span>
                             )}
                           </div>
                         </div>
@@ -942,8 +959,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                   </div>
 
                   <div className="bg-blue-50 px-4 py-2 text-sm text-blue-800 flex justify-between">
-                    <span>Total Diet Charges ({formData.mess_days || 0} days)</span>
-                    <span className="font-bold">₹{((calcMessTotal(formData.patient_meals) + calcMessTotal(formData.bystander_meals)) * (parseFloat(formData.mess_days) || 0)).toFixed(2)}</span>
+                    <span>Total Diet Charges (patient {messDaysOf('patient')} days, bystander {messDaysOf('bystander')} days)</span>
+                    <span className="font-bold">₹{calcDietCharges().toFixed(2)}</span>
                   </div>
                 </div>
               </div>

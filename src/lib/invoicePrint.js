@@ -1,7 +1,7 @@
 import { formatDateOnly } from './formatDate';
 import { fitToPageCss, fitToPageScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
-import { buildChargeLines } from './invoiceCharges';
+import { buildChargeLines, dietDays } from './invoiceCharges';
 import { billPaid } from './payments';
 
 export const HOSPITAL = {
@@ -334,17 +334,17 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
       ${data.invoice_type === 'IP' && data.patient_mess_per_day > 0 ? `
         <tr>
           <td>Mess Charges - Patient</td>
-          <td>${data.mess_days} days</td>
+          <td>${dietDays(data).patient} days</td>
           <td>₹${data.patient_mess_per_day.toFixed(2)}</td>
-          <td>₹${(data.patient_mess_per_day * data.mess_days).toFixed(2)}</td>
+          <td>₹${(data.patient_mess_per_day * dietDays(data).patient).toFixed(2)}</td>
         </tr>
       ` : ''}
       ${data.invoice_type === 'IP' && data.bystander_mess_per_day > 0 ? `
         <tr>
           <td>Mess Charges - Bystander</td>
-          <td>${data.mess_days} days</td>
+          <td>${dietDays(data).bystander} days</td>
           <td>₹${data.bystander_mess_per_day.toFixed(2)}</td>
-          <td>₹${(data.bystander_mess_per_day * data.mess_days).toFixed(2)}</td>
+          <td>₹${(data.bystander_mess_per_day * dietDays(data).bystander).toFixed(2)}</td>
         </tr>
       ` : ''}
       `}
