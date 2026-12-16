@@ -61,7 +61,7 @@ export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(
 // The money side of a bill at the moment it is saved: any advances used (oldest
 // first), then what was received now. Returns { error } or
 // { payments, status, applications: [{ advanceId, amount }] }.
-export const planNewBill = ({ total, received, mode, date, useAdvance = false, advances = [], user = '', at }) => {
+export const planNewBill = ({ total, received, mode, date, useAdvance = false, advances = [], user = '', at, reference = '' }) => {
   const payments = [];
   const applications = [];
   let left = money(total);
@@ -80,6 +80,6 @@ export const planNewBill = ({ total, received, mode, date, useAdvance = false, a
   const now = received === '' || received === null || received === undefined ? left : money(received);
   if (now < 0) return { error: 'The amount received cannot be negative.' };
   if (now > left) return { error: `The amount received cannot be more than ${formatRupees(left)}.` };
-  if (now > 0) payments.push({ id: newId(), date, mode, amount: now, by: user, at });
+  if (now > 0) payments.push({ id: newId(), date, mode, amount: now, ...(reference ? { reference } : {}), by: user, at });
   return { payments, applications, status: billStatus({ total_amount: total, payments }) };
 };

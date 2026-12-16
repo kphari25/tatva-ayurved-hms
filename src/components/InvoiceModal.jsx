@@ -5,7 +5,8 @@ import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 import { collection, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
 import { advanceBalance, formatRupees, planNewBill, ADVANCE_MODE } from '../lib/payments';
-import { saveInvoiceWithAdvances } from '../lib/billing';
+import { saveInvoiceWithAdvances, assertReferenceFree } from '../lib/billing';
+import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
 import { sendInvoiceSMS } from '../lib/sms';
@@ -310,6 +311,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     advances,
     user: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
     at: new Date().toISOString(),
+    reference: needsReference(formData.payment_mode) ? normalizeReference(formData.upi_reference) : '',
   });
 
   // What the invoice shows as "Payment Mode".
@@ -331,9 +333,14 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     if (savedInvoiceData) { handlePrint(savedInvoiceData); return; }
     const plan = planPayment();
     if (plan.error) { alert(plan.error); return; }
+    if (paymentsNeedReference(plan.payments)) {
+      const checkedRef = checkReference(formData.upi_reference);
+      if (checkedRef.error) { alert(checkedRef.error); return; }
+    }
     savingRef.current = true;
     try {
       setSaving(true);
+      await assertReferenceFree(plan.payments);
 
       const invoiceData = {
         invoice_number: await reserveNextDocumentNumber(),
@@ -1101,6 +1108,20 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
               <option value="Cheque">Cheque</option>
             </select>
           </div>
+          {needsReference(formData.payment_mode) && (
+            <div className="mb-6 -mt-3">
+              <label className="block text-sm font-medium text-gray-700 mb-1">UPI transaction ID (required)</label>
+              <input
+                type="text"
+                value={formData.upi_reference || ''}
+                onChange={(e) => setFormData({ ...formData, upi_reference: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                placeholder="12-digit UTR / transaction ID"
+                autoComplete="off"
+              />
+              <p className="text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</p>
+            </div>
+          )}
 
           {/* Notes */}
           <div className="mb-6">

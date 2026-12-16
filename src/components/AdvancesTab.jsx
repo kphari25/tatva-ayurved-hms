@@ -117,6 +117,7 @@ const AdvancesTab = ({ patients }) => {
         <PayDialog
           title={`Advance from ${patient.first_name} ${patient.last_name || ''}`}
           submitLabel="Receive advance"
+          askReference
           onSave={(payment) => addAdvance({ patient, ...payment })}
           onClose={() => setPatient(null)}
         />

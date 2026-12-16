@@ -17,6 +17,7 @@ import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 import MedicineBillsTab from './MedicineBillsTab';
 import AdvancesTab from './AdvancesTab';
+import PaymentLogTab from './PaymentLogTab';
 import StatusBadge from './StatusBadge';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
 import { billDue, billPaid, billStatus, formatRupees, isCancelled, live } from '../lib/payments';
@@ -28,6 +29,7 @@ const TABS = [
   { id: 'medicine', label: 'Medicine Bills' },
   { id: 'internal', label: INTERNAL_USE_LABEL },
   { id: 'advances', label: 'Patient Advances' },
+  { id: 'paymentlog', label: 'Payment Log', staffOnly: true },
 ];
 
 // The modes actually used to pay, once payments are tracked on the invoice.
@@ -376,7 +378,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       </div>
 
       <div className="flex gap-2 mb-6 border-b border-gray-200">
-        {TABS.map(t => (
+        {TABS.filter(t => !t.staffOnly || canCancel).map(t => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
@@ -390,6 +392,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       {tab === 'medicine' && <MedicineBillsTab />}
       {tab === 'internal' && <InternalUseTab />}
       {tab === 'advances' && <AdvancesTab patients={patients} />}
+      {tab === 'paymentlog' && canCancel && <PaymentLogTab />}
 
       {tab === 'invoices' && (<>
       {/* Stats Cards */}
@@ -665,6 +668,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
           title={`Receive payment: ${paying.invoice_number || paying.patient_name}`}
           summary={`${paying.patient_name} · invoice ${formatRupees(paying.total_amount)}`}
           due={billDue(paying)}
+          askReference
           onSave={(payment) => receiveBillPayment('invoices', paying.id, payment)}
           onClose={(saved) => { setPaying(null); if (saved) loadInvoices(); }}
         />
