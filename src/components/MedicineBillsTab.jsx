@@ -107,6 +107,7 @@ const MedicineBillsTab = () => {
           title={`Receive payment: ${paying.bill_number}`}
           summary={`${paying.customer_name} · bill ${formatRupees(paying.total_amount)}`}
           due={billDue(paying)}
+          askReference
           onSave={(payment) => receiveBillPayment('medicine_sales', paying.id, payment)}
           onClose={() => setPaying(null)}
         />

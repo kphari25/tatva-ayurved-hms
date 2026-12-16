@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { RECEIPT_MODES, checkAmount, formatRupees } from '../lib/payments';
+import { checkReference, needsReference } from '../lib/paymentReference';
 import { todayLocalDateStr } from '../lib/formatDate';
 
 const inputCls = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900';
@@ -64,9 +65,11 @@ const useSubmit = (onClose) => {
 };
 
 // `due` is both the suggested and the largest amount; leave it undefined for no
-// limit (a new advance). onSave gets { amount, mode, date, note }.
-export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submitLabel = 'Save', onSave, onClose }) => {
-  const [form, setForm] = useState({ amount: due ?? '', mode: modes[0].value, date: todayLocalDateStr(), note: '' });
+// limit (a new advance). onSave gets { amount, mode, date, note } and, for money
+// received (`askReference`), the bank's transaction ID when the mode is UPI.
+export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submitLabel = 'Save', askReference = false, onSave, onClose }) => {
+  const [form, setForm] = useState({ amount: due ?? '', mode: modes[0].value, date: todayLocalDateStr(), note: '', reference: '' });
+  const wantsReference = askReference && needsReference(form.mode);
   const { saving, error, setError, run } = useSubmit(onClose);
   const set = (key) => (e) => setForm(prev => ({ ...prev, [key]: e.target.value }));
 
@@ -75,7 +78,12 @@ export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submit
     if (result.error) return setError(result.error);
     if (!form.date) return setError('Choose the date.');
     if (form.date > todayLocalDateStr()) return setError('The date cannot be in the future.');
-    return run(() => onSave({ ...form, amount: result.amount }));
+    if (wantsReference) {
+      const checkedRef = checkReference(form.reference);
+      if (checkedRef.error) return setError(checkedRef.error);
+      return run(() => onSave({ ...form, amount: result.amount, reference: checkedRef.reference }));
+    }
+    return run(() => onSave({ ...form, amount: result.amount, reference: '' }));
   };
 
   return (
@@ -94,6 +102,12 @@ export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submit
           <input type="date" value={form.date} max={todayLocalDateStr()} onChange={set('date')} className={inputCls} />
         </Field>
       </div>
+      {wantsReference && (
+        <Field label="UPI transaction ID (required)">
+          <input type="text" value={form.reference} onChange={set('reference')} className={inputCls} placeholder="12-digit UTR / transaction ID" autoComplete="off" />
+          <span className="block text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</span>
+        </Field>
+      )}
       <Field label="Note (optional)">
         <input type="text" value={form.note} onChange={set('note')} className={inputCls} />
       </Field>

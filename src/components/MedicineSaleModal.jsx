@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Printer, Save, Trash2, ShoppingBag, Search, User, AlertTriangle, MessageCircle } from 'lucide-react';
-import { collection, addDoc, getDocs, doc, getDoc, updateDoc, increment, query, where } from 'firebase/firestore';
+import { collection, getDocs, doc, getDoc, updateDoc, increment, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
 import { basePriceFromMRP, gstPercentForItem, batchesForItem, defaultBatchForItem, buildMedicineSalePrintHTML } from '../lib/medicineSalePrint';
@@ -8,6 +8,8 @@ import { todayLocalDateStr } from '../lib/formatDate';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { medicineBillDialog } from '../lib/medicineBillWhatsApp';
 import { planNewBill, formatRupees } from '../lib/payments';
+import { saveMedicineSale, assertReferenceFree } from '../lib/billing';
+import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 
 const emptyRow = () => ({ name: '', item_code: '', batch_number: '', quantity: 1, rate: 0, gst_percentage: 0, stock: null, inventory_id: '', id: Date.now() + Math.random() });
@@ -313,6 +315,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     date: formData.sale_date,
     user: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
     at: new Date().toISOString(),
+    reference: needsReference(formData.payment_mode) ? normalizeReference(formData.upi_reference) : '',
   });
   const paymentFields = (plan) => ({
     payment_mode: !plan.payments?.length && calcTotal() > 0 ? 'Credit' : formData.payment_mode,
@@ -382,8 +385,13 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     }
     const plan = planPayment();
     if (plan.error) { alert(plan.error); return; }
+    if (paymentsNeedReference(plan.payments)) {
+      const checkedRef = checkReference(formData.upi_reference);
+      if (checkedRef.error) { alert(checkedRef.error); return; }
+    }
     try {
       setSaving(true);
+      await assertReferenceFree(plan.payments);
       const billNumber = await reserveNextDocumentNumber();
       const saleData = {
         bill_number: billNumber,
@@ -410,7 +418,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
         created_at: new Date().toISOString(),
         created_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
       };
-      await addDoc(collection(db, 'medicine_sales'), saleData);
+      await saveMedicineSale(saleData);
 
       // Deduct sold quantity from stock — this previously never happened,
       // so stock_quantity only ever went up (via purchases) and never down.
@@ -616,6 +624,20 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                 </select>
               </div>
             </div>
+          {needsReference(formData.payment_mode) && (
+            <div className="mt-3">
+              <label className="block text-sm font-medium text-gray-700 mb-1">UPI transaction ID (required)</label>
+              <input
+                type="text"
+                value={formData.upi_reference || ''}
+                onChange={(e) => setFormData(f => ({ ...f, upi_reference: e.target.value }))}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 outline-none"
+                placeholder="12-digit UTR / transaction ID"
+                autoComplete="off"
+              />
+              <p className="text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</p>
+            </div>
+          )}
           </div>
 
           {/* ── Medicine Rows ── */}

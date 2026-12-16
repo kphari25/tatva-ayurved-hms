@@ -1,13 +1,14 @@
 // Database writes for money: receiving payments and advances, paying suppliers
 // and salaries, and cancelling records. Anything that reads and then changes a
 // balance runs in a transaction, so two people cannot collect the same bill.
-import { addDoc, collection, doc, runTransaction, updateDoc, increment } from 'firebase/firestore';
+import { collection, doc, getDoc, runTransaction, updateDoc, increment } from 'firebase/firestore';
 import { db } from './firebase';
 import { getCurrentUser, expenseSnapshot } from './expenses';
 import {
   ADVANCE_MODE, activePayments, advanceBalance, billDue, billPaid, billStatus, checkAmount,
   expenseDue, isCancelled, money, newId,
 } from './payments';
+import { checkReference, duplicateReferenceMessage, needsReference, referenceDocId } from './paymentReference';
 
 const stamp = () => {
   const user = getCurrentUser();
@@ -29,6 +30,64 @@ const requireLive = (record, what) => {
   if (isCancelled(record)) throw new Error(`That ${what} has already been cancelled.`);
 };
 
+// ---- UPI transaction IDs and the payment audit trail ----------------------
+// A UPI receipt reserves its transaction ID in 'payment_references' (one record
+// per ID, so a second entry of the same ID fails), and every money event is
+// written to the append-only 'payment_audit_log' in the same transaction.
+
+const partyOf = (kind, bill, id) => (kind === 'medicine_sale'
+  ? { patient_id: bill.patient_id || '', patient_name: bill.customer_name || '', mrd_number: bill.mrd_number || '', bill_kind: kind, bill_id: id, bill_number: bill.bill_number || '' }
+  : { patient_id: bill.patient_id || '', patient_name: bill.patient_name || '', mrd_number: bill.mrd_number || '', bill_kind: kind, bill_id: id, bill_number: bill.invoice_number || '' });
+
+// Must run before the transaction's first write. Returns what writeReferences needs.
+const readReferences = async (tx, payments) => {
+  const claims = [];
+  for (const payment of payments) {
+    if (payment.mode === ADVANCE_MODE || !needsReference(payment.mode)) continue;
+    const { reference, error } = checkReference(payment.reference);
+    if (error) throw new Error(error);
+    if (claims.some(c => c.reference === reference)) throw new Error('The same UPI transaction ID is entered twice.');
+    const ref = doc(db, 'payment_references', referenceDocId(reference));
+    const snap = await tx.get(ref);
+    if (snap.exists()) throw new Error(duplicateReferenceMessage(snap.data()));
+    claims.push({ ref, reference, payment });
+  }
+  return claims;
+};
+
+// A friendly early check, before a bill number is used up. The transaction in
+// the save itself is what actually guarantees an ID is never used twice.
+export const assertReferenceFree = async (payments) => {
+  for (const payment of payments || []) {
+    if (payment.mode === ADVANCE_MODE || !needsReference(payment.mode)) continue;
+    const { reference, error } = checkReference(payment.reference);
+    if (error) throw new Error(error);
+    const snap = await getDoc(doc(db, 'payment_references', referenceDocId(reference)));
+    if (snap.exists()) throw new Error(duplicateReferenceMessage(snap.data()));
+  }
+};
+
+const logPayment = (tx, action, details) => {
+  const { by, byName, role, at } = stamp();
+  tx.set(doc(collection(db, 'payment_audit_log')), { action, ...details, by_email: by, by_name: byName, by_role: role, at });
+};
+
+const writeReferences = (tx, claims, party) => {
+  const { by, byName, at } = stamp();
+  claims.forEach(({ ref, reference, payment }) => tx.set(ref, {
+    reference, mode: payment.mode, amount: payment.amount, date: payment.date, payment_id: payment.id,
+    ...party, by_email: by, by_name: byName, created_at: at,
+  }));
+};
+
+// Records the money received on a new bill: reserves UPI IDs and logs each payment.
+const recordReceipts = (tx, claims, payments, party, action) => {
+  writeReferences(tx, claims, party);
+  payments.filter(p => p.mode !== ADVANCE_MODE).forEach(p => logPayment(tx, action, {
+    ...party, amount: p.amount, mode: p.mode, date: p.date, payment_id: p.id, reference: p.reference || '',
+  }));
+};
+
 const checked = (result) => {
   if (result.error) throw new Error(result.error);
   return result.amount;
@@ -36,15 +95,19 @@ const checked = (result) => {
 
 // ---- Patient bills (collection: 'invoices' or 'medicine_sales') ------------
 
-export const receiveBillPayment = (collectionName, id, { amount, mode, date, note = '' }) =>
+export const receiveBillPayment = (collectionName, id, { amount, mode, date, note = '', reference = '' }) =>
   runTransaction(db, async (tx) => {
     const ref = doc(db, collectionName, id);
     const bill = await read(tx, ref, 'bill');
     requireLive(bill, 'bill');
     const value = checked(checkAmount(amount, billDue(bill), 'amount received'));
     const { by, at } = stamp();
-    const payments = [...(bill.payments || []), { id: newId(), date, mode, amount: value, note, by, at }];
+    const payment = { id: newId(), date, mode, amount: value, note, ...(needsReference(mode) ? { reference } : {}), by, at };
+    const claims = await readReferences(tx, [payment]);
+    const payments = [...(bill.payments || []), payment];
+    const party = partyOf(collectionName === 'medicine_sales' ? 'medicine_sale' : 'invoice', bill, id);
     tx.update(ref, { payments, status: billStatus({ ...bill, payments }) });
+    recordReceipts(tx, claims, [payment], party, 'payment_received');
   });
 
 // Cancels a bill. Money already received on it is recorded as returned (by
@@ -89,6 +152,10 @@ export const cancelBill = (collectionName, id, { reason, refundMode, refundDate 
     stock.forEach(({ ref: itemRef, qty }) => tx.update(itemRef, {
       stock_quantity: increment(qty), last_updated: new Date().toISOString(),
     }));
+    logPayment(tx, 'bill_cancelled', {
+      ...partyOf(collectionName === 'medicine_sales' ? 'medicine_sale' : 'invoice', bill, id),
+      amount: billPaid(bill), reason: reason.trim(), refund_mode: returned > 0 ? refundMode : '',
+    });
   });
 
 // Saves a new invoice, using up the advances named in `applications`.
@@ -102,7 +169,9 @@ export const saveInvoiceWithAdvances = async (invoice, applications) => {
       if (amount > advanceBalance(advance)) throw new Error('That advance has changed. Close the invoice and try again.');
       advances.push({ ref: advanceRef, data: advance, amount });
     }
+    const claims = await readReferences(tx, invoice.payments || []);
     tx.set(ref, invoice);
+    recordReceipts(tx, claims, invoice.payments || [], partyOf('invoice', invoice, ref.id), 'payment_received');
     advances.forEach(({ ref: advanceRef, data, amount }) => tx.update(advanceRef, {
       applications: [...(data.applications || []), { bill_id: ref.id, invoice_number: invoice.invoice_number, amount, at: invoice.created_at }],
     }));
@@ -112,17 +181,38 @@ export const saveInvoiceWithAdvances = async (invoice, applications) => {
 
 // ---- Patient advances ------------------------------------------------------
 
-export const addAdvance = ({ patient, amount, mode, date, note = '' }) => {
+export const addAdvance = async ({ patient, amount, mode, date, note = '', reference = '' }) => {
   const value = checked(checkAmount(amount, Number.MAX_SAFE_INTEGER, 'advance amount'));
   const { by, byName, at } = stamp();
-  return addDoc(collection(db, 'patient_advances'), {
+  const ref = doc(collection(db, 'patient_advances'));
+  const advance = {
     patient_id: patient.firebaseId || patient.id,
     patient_name: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
     mrd_number: patient.mrd_number || patient.patient_number || '',
     amount: value, mode, date, note,
+    ...(needsReference(mode) ? { reference } : {}),
     applications: [], refunds: [],
     created_by: by, created_by_name: byName, created_at: at,
+  };
+  await runTransaction(db, async (tx) => {
+    const payment = { id: ref.id, mode, amount: value, date, reference: advance.reference };
+    const claims = await readReferences(tx, [payment]);
+    const party = { patient_id: advance.patient_id, patient_name: advance.patient_name, mrd_number: advance.mrd_number, bill_kind: 'advance', bill_id: ref.id, bill_number: '' };
+    tx.set(ref, advance);
+    recordReceipts(tx, claims, [payment], party, 'advance_received');
   });
+  return ref;
+};
+
+// A medicine bill, with any UPI transaction ID reserved in the same step.
+export const saveMedicineSale = async (sale) => {
+  const ref = doc(collection(db, 'medicine_sales'));
+  await runTransaction(db, async (tx) => {
+    const claims = await readReferences(tx, sale.payments || []);
+    tx.set(ref, sale);
+    recordReceipts(tx, claims, sale.payments || [], partyOf('medicine_sale', sale, ref.id), 'payment_received');
+  });
+  return ref;
 };
 
 export const refundAdvance = (id, { amount, mode, date, note = '' }) =>
@@ -133,6 +223,7 @@ export const refundAdvance = (id, { amount, mode, date, note = '' }) =>
     const value = checked(checkAmount(amount, advanceBalance(advance), 'refund'));
     const { by, at } = stamp();
     tx.update(ref, { refunds: [...(advance.refunds || []), { id: newId(), amount: value, mode, date, note, by, at }] });
+    logPayment(tx, 'advance_refunded', { ...partyOf('advance', advance, id), amount: value, mode, date });
   });
 
 export const cancelAdvance = (id, { reason }) =>
@@ -144,6 +235,7 @@ export const cancelAdvance = (id, { reason }) =>
       throw new Error('Part of this advance has been used or refunded, so it cannot be cancelled.');
     }
     tx.update(ref, cancelledFields(reason));
+    logPayment(tx, 'advance_cancelled', { ...partyOf('advance', advance, id), amount: advance.amount, reason: reason.trim() });
   });
 
 // ---- Expenses, supplier payments and salaries ------------------------------
