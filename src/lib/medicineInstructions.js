@@ -14,18 +14,17 @@ export const INSTRUCTION_LIST = [
   entry('Take 1 tablet half an hour before food.', ['tablet'], 'tablets gulika vati'),
   entry('Take 30 ml of arishtam twice daily after food.', ['arishtam'], 'arishtam arishta asavam'),
   entry('Take 1 tsp of choornam mixed with seasoned buttermilk, half an hour before food.', ['choornam'], 'churna powder'),
-  entry('Take 20 g (4 tsp) of powder mixed with water on an empty stomach.', ['choornam'], 'choornam churna virechanam purgation'),
-  entry('Sip warm water throughout the process. Once bowel clearance is achieved, have kanji (rice gruel) and consume light, easily digestible food for the rest of the day and the following day.', [], 'virechanam purgation'),
+  entry('Take 20 g of powder (4 tsp) mixed with water on an empty stomach. Keep sipping warm water throughout the process. Once you feel that your stomach has cleared, have some kanji (rice gruel). Try to consume light, easily digestible food for the rest of the day and the following day.', ['choornam'], 'choornam churna powder virechanam purgation'),
   entry('Take 1 tsp of lehyam at bedtime.', ['lehyam'], 'lehyam leham night'),
   entry('Take 10 ml of syrup twice daily after food.', ['syrup'], 'syrup'),
-  entry('Apply hair oil to the scalp and hair 30 minutes before bathing; wash with a mild cleanser afterward.', ['oil'], 'thailam head'),
-  entry('Apply lukewarm oil all over the body 30 minutes before bathing; follow with a warm water bath using a mild cleanser.', ['oil'], 'thailam abhyangam'),
-  entry('Apply the lotion to the scalp 20 minutes before bathing; wash with plain water. Shampoo is not required.', ['lotion'], 'lotion head hair'),
-  entry('Mix choornam with dhanyamlam to form a paste, warm slightly, apply to the affected area for 1 hour, then take a warm water bath.', ['choornam'], 'churna powder external lepam'),
-  entry('Apply the ointment to the affected area for 1 hour, then wash off with lukewarm water.', ['ointment'], 'ointment cream'),
-  entry('Apply to the painful area as directed.', ['ointment', 'oil'], 'pain external liniment gel balm'),
-  entry('Apply the ointment all over the face and leave it overnight; wash off with a mild cleanser the next morning.', ['ointment'], 'ointment cream face night'),
-  entry('Mix the choornam and oil on a heated spoon, apply to the bregma point (centre of the head), leave for 30 minutes, then gently wipe off with a cloth.', ['choornam', 'oil'], 'thalam talam head'),
+  entry('Apply hair oil all over the scalp and hair half an hour before bathing. Then wash your hair with a mild cleanser.', ['oil'], 'thailam head'),
+  entry('Apply lukewarm oil all over the body half an hour before bathing. Then take a warm water bath using a mild cleanser.', ['oil'], 'thailam abhyangam'),
+  entry('Apply the lotion all over the scalp 20 minutes before bathing. Then wash your hair with plain water; shampoo is not required.', ['lotion'], 'lotion head hair'),
+  entry('Mix a sufficient quantity of choornam with dhanyamlam to form a paste. Warm the paste slightly and apply it to the painful area. Leave it on for 1 hour, followed by a warm water bath.', ['choornam'], 'churna powder external lepam'),
+  entry('Apply the ointment to the affected area and leave it on for 1 hour. Then wash it off with lukewarm water.', ['ointment'], 'ointment cream'),
+  entry('Apply it to the painful area.', ['ointment', 'oil'], 'pain external liniment gel balm'),
+  entry('Apply the ointment all over the face and leave it on overnight. The next morning, wash it off with a mild cleanser.', ['ointment'], 'ointment cream face night'),
+  entry('Mix the choornam and oil on a heated spoon. Apply the mixture to the bregma point (the centre of the head) and leave it on for 30 minutes. Then gently wipe it off with a cloth.', ['choornam', 'oil'], 'thalam talam head'),
 ];
 
 const listed = (start) => INSTRUCTION_LIST.find(e => e.text.startsWith(start)).text;
@@ -58,6 +57,15 @@ const OLD_TEXTS = [
   OLD_HAIR_OIL,
   OLD_BODY_OIL,
   `${OLD_HAIR_OIL} ${OLD_BODY_OIL}`,
+  'Take 20 g (4 tsp) of powder mixed with water on an empty stomach.',
+  'Apply hair oil to the scalp and hair 30 minutes before bathing; wash with a mild cleanser afterward.',
+  'Apply lukewarm oil all over the body 30 minutes before bathing; follow with a warm water bath using a mild cleanser.',
+  'Apply the lotion to the scalp 20 minutes before bathing; wash with plain water. Shampoo is not required.',
+  'Mix choornam with dhanyamlam to form a paste, warm slightly, apply to the affected area for 1 hour, then take a warm water bath.',
+  'Apply the ointment to the affected area for 1 hour, then wash off with lukewarm water.',
+  'Apply to the painful area as directed.',
+  'Apply the ointment all over the face and leave it overnight; wash off with a mild cleanser the next morning.',
+  'Mix the choornam and oil on a heated spoon, apply to the bregma point (centre of the head), leave for 30 minutes, then gently wipe off with a cloth.',
 ];
 
 export const STANDARD_TEXTS = [...INSTRUCTION_LIST.map(e => e.text), ...OLD_TEXTS];
