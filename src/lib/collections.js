@@ -9,7 +9,7 @@
 // advance came in). A cancelled bill keeps the receipt and shows the return, so
 // the days already counted do not change. A cancelled advance was an entry
 // mistake and is left out altogether.
-import { ADVANCE_MODE, activePayments, isCancelled, money } from './payments.js';
+import { ADVANCE_MODE, activePayments, isCancelled, isFailed, money } from './payments.js';
 import { dayKey } from './accounts.js';
 
 export const SOURCES = [
@@ -72,7 +72,7 @@ export const patientMoney = ({ invoices = [], medicineSales = [], advances = [] 
   medicineSales.forEach(s => addBill(s, 'medicine', s.customer_name || '', s.bill_number || '',
     dayKey(s.sale_date || s.created_at), 'med'));
 
-  advances.filter(a => !isCancelled(a)).forEach(a => {
+  advances.filter(a => !isCancelled(a) && !isFailed(a)).forEach(a => {
     const base = { source: 'advance', party: a.patient_name || '', number: a.mrd_number || '' };
     add({ ...base, key: `adv-${a.id}`, kind: 'receipt', date: dayKey(a.date), mode: a.mode, amount: money(a.amount), at: a.created_at });
     (a.refunds || []).forEach((r, n) => add({

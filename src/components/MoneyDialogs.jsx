@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { RECEIPT_MODES, checkAmount, formatRupees } from '../lib/payments';
 import { checkReference, needsReference } from '../lib/paymentReference';
+import { checkProofFile } from '../lib/paymentProof';
 import { todayLocalDateStr } from '../lib/formatDate';
 
 const inputCls = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900';
@@ -70,6 +71,7 @@ const useSubmit = (onClose) => {
 export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submitLabel = 'Save', askReference = false, onSave, onClose }) => {
   const [form, setForm] = useState({ amount: due ?? '', mode: modes[0].value, date: todayLocalDateStr(), note: '', reference: '' });
   const wantsReference = askReference && needsReference(form.mode);
+  const [proofFile, setProofFile] = useState(null);
   const { saving, error, setError, run } = useSubmit(onClose);
   const set = (key) => (e) => setForm(prev => ({ ...prev, [key]: e.target.value }));
 
@@ -81,7 +83,9 @@ export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submit
     if (wantsReference) {
       const checkedRef = checkReference(form.reference);
       if (checkedRef.error) return setError(checkedRef.error);
-      return run(() => onSave({ ...form, amount: result.amount, reference: checkedRef.reference }));
+      const proofProblem = checkProofFile(proofFile);
+      if (proofProblem) return setError(proofProblem);
+      return run(() => onSave({ ...form, amount: result.amount, reference: checkedRef.reference, proofFile }));
     }
     return run(() => onSave({ ...form, amount: result.amount, reference: '' }));
   };
@@ -106,6 +110,12 @@ export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submit
         <Field label="UPI transaction ID (required)">
           <input type="text" value={form.reference} onChange={set('reference')} className={inputCls} placeholder="12-digit UTR / transaction ID" autoComplete="off" />
           <span className="block text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</span>
+        </Field>
+      )}
+      {wantsReference && (
+        <Field label="Payment proof (optional)">
+          <input type="file" accept="image/*,application/pdf" onChange={(e) => setProofFile(e.target.files?.[0] || null)} className="block w-full text-sm" />
+          <span className="block text-xs text-gray-500 mt-1">A screenshot of the UPI success screen, or a PDF.</span>
         </Field>
       )}
       <Field label="Note (optional)">

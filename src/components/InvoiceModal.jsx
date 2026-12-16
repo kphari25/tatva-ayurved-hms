@@ -5,7 +5,8 @@ import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 import { collection, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
 import { advanceBalance, formatRupees, planNewBill, ADVANCE_MODE } from '../lib/payments';
-import { saveInvoiceWithAdvances, assertReferenceFree } from '../lib/billing';
+import { saveInvoiceWithAdvances, assertReferenceFree, attachProofSafely } from '../lib/billing';
+import { checkProofFile } from '../lib/paymentProof';
 import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
@@ -143,6 +144,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
 
   // Money taken now. Blank means the whole balance, which is the usual case.
   const [received, setReceived] = useState('');
+  const [proofFile, setProofFile] = useState(null);
   const [advances, setAdvances] = useState([]);
   const [useAdvance, setUseAdvance] = useState(true);
   useEffect(() => {
@@ -336,6 +338,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     if (paymentsNeedReference(plan.payments)) {
       const checkedRef = checkReference(formData.upi_reference);
       if (checkedRef.error) { alert(checkedRef.error); return; }
+      const proofProblem = checkProofFile(proofFile);
+      if (proofProblem) { alert(proofProblem); return; }
     }
     savingRef.current = true;
     try {
@@ -396,6 +400,8 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
       };
 
       const docRef = await saveInvoiceWithAdvances(invoiceData, plan.applications);
+      const upiPayment = (invoiceData.payments || []).find(p => p.reference);
+      if (proofFile && upiPayment) await attachProofSafely('invoices', docRef.id, upiPayment.id, proofFile, upiPayment.reference);
 
       console.log('✅ Invoice created:', docRef.id);
 
@@ -1120,6 +1126,14 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 autoComplete="off"
               />
               <p className="text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</p>
+              <label className="block text-sm font-medium text-gray-700 mt-3 mb-1">Payment proof (optional)</label>
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                className="block w-full text-sm"
+              />
+              <p className="text-xs text-gray-500 mt-1">A screenshot of the UPI success screen, or a PDF.</p>
             </div>
           )}
 

@@ -6,8 +6,9 @@ import { db } from './firebase';
 import { getCurrentUser, expenseSnapshot } from './expenses';
 import {
   ADVANCE_MODE, activePayments, advanceBalance, billDue, billPaid, billStatus, checkAmount,
-  expenseDue, isCancelled, money, newId,
+  expenseDue, isCancelled, isReversed, money, newId, verificationOf,
 } from './payments';
+import { uploadPaymentProof } from './paymentProof';
 import { checkReference, duplicateReferenceMessage, needsReference, referenceDocId } from './paymentReference';
 
 const stamp = () => {
@@ -49,7 +50,7 @@ const readReferences = async (tx, payments) => {
     if (claims.some(c => c.reference === reference)) throw new Error('The same UPI transaction ID is entered twice.');
     const ref = doc(db, 'payment_references', referenceDocId(reference));
     const snap = await tx.get(ref);
-    if (snap.exists()) throw new Error(duplicateReferenceMessage(snap.data()));
+    if (snap.exists() && !snap.data().released) throw new Error(duplicateReferenceMessage(snap.data()));
     claims.push({ ref, reference, payment });
   }
   return claims;
@@ -63,7 +64,7 @@ export const assertReferenceFree = async (payments) => {
     const { reference, error } = checkReference(payment.reference);
     if (error) throw new Error(error);
     const snap = await getDoc(doc(db, 'payment_references', referenceDocId(reference)));
-    if (snap.exists()) throw new Error(duplicateReferenceMessage(snap.data()));
+    if (snap.exists() && !snap.data().released) throw new Error(duplicateReferenceMessage(snap.data()));
   }
 };
 
@@ -76,6 +77,7 @@ const writeReferences = (tx, claims, party) => {
   const { by, byName, at } = stamp();
   claims.forEach(({ ref, reference, payment }) => tx.set(ref, {
     reference, mode: payment.mode, amount: payment.amount, date: payment.date, payment_id: payment.id,
+    verification: payment.verification || 'pending',
     ...party, by_email: by, by_name: byName, created_at: at,
   }));
 };
@@ -95,20 +97,24 @@ const checked = (result) => {
 
 // ---- Patient bills (collection: 'invoices' or 'medicine_sales') ------------
 
-export const receiveBillPayment = (collectionName, id, { amount, mode, date, note = '', reference = '' }) =>
-  runTransaction(db, async (tx) => {
+export const receiveBillPayment = async (collectionName, id, { amount, mode, date, note = '', reference = '', proofFile = null }) => {
+  let saved = null;
+  await runTransaction(db, async (tx) => {
     const ref = doc(db, collectionName, id);
     const bill = await read(tx, ref, 'bill');
     requireLive(bill, 'bill');
     const value = checked(checkAmount(amount, billDue(bill), 'amount received'));
     const { by, at } = stamp();
-    const payment = { id: newId(), date, mode, amount: value, note, ...(needsReference(mode) ? { reference } : {}), by, at };
+    const payment = { id: newId(), date, mode, amount: value, note, ...(needsReference(mode) ? { reference, verification: 'pending' } : {}), by, at };
     const claims = await readReferences(tx, [payment]);
     const payments = [...(bill.payments || []), payment];
     const party = partyOf(collectionName === 'medicine_sales' ? 'medicine_sale' : 'invoice', bill, id);
     tx.update(ref, { payments, status: billStatus({ ...bill, payments }) });
     recordReceipts(tx, claims, [payment], party, 'payment_received');
+    saved = payment;
   });
+  if (proofFile && saved) await attachProofSafely(collectionName, id, saved.id, proofFile, saved.reference);
+};
 
 // Cancels a bill. Money already received on it is recorded as returned (by
 // `refundMode`, today); anything settled from an advance goes back to the
@@ -179,9 +185,110 @@ export const saveInvoiceWithAdvances = async (invoice, applications) => {
   return ref;
 };
 
+// ---- Verification, proof and reversal of received payments -----------------
+// kind: 'invoices', 'medicine_sales' or 'advance' (an advance is one payment).
+
+const collectionOf = (kind) => (kind === 'advance' ? 'patient_advances' : kind);
+const partyKind = (kind) => (kind === 'medicine_sales' ? 'medicine_sale' : kind === 'advance' ? 'advance' : 'invoice');
+
+// The payment inside a record, in the same shape for bills and advances.
+const paymentIn = (kind, record, paymentId) => (kind === 'advance'
+  ? { id: paymentId, date: record.date, mode: record.mode, amount: record.amount, reference: record.reference, verification: record.verification, proof: record.proof }
+  : (record.payments || []).find(p => p.id === paymentId));
+
+const referenceRef = (payment) => (payment?.reference ? doc(db, 'payment_references', referenceDocId(payment.reference)) : null);
+
+// Saves new field values on one payment (and on its transaction-ID record).
+const patchPayment = (tx, kind, ref, record, paymentId, fields, refDoc) => {
+  if (kind === 'advance') {
+    tx.update(ref, fields);
+  } else {
+    const payments = record.payments.map(p => (p.id === paymentId ? { ...p, ...fields } : p));
+    tx.update(ref, { payments, status: billStatus({ ...record, payments }) });
+  }
+  if (refDoc?.snap?.exists() && !refDoc.snap.data().released) tx.update(refDoc.ref, fields);
+};
+
+const loadPayment = async (tx, kind, id, paymentId) => {
+  const ref = doc(db, collectionOf(kind), id);
+  const record = await read(tx, ref, kind === 'advance' ? 'advance' : 'bill');
+  requireLive(record, kind === 'advance' ? 'advance' : 'bill');
+  const payment = paymentIn(kind, record, paymentId);
+  if (!payment) throw new Error('That payment no longer exists.');
+  if (isReversed(payment)) throw new Error('That payment has been reversed.');
+  const rr = referenceRef(payment);
+  return { ref, record, payment, refDoc: rr ? { ref: rr, snap: await tx.get(rr) } : null };
+};
+
+const paymentLogFields = (kind, record, id, payment) => ({
+  ...partyOf(partyKind(kind), record, id),
+  amount: payment.amount, mode: payment.mode, date: payment.date, payment_id: payment.id, reference: payment.reference || '',
+});
+
+// Pending Verification / Verified / Failed. Failed money counts as never received.
+export const setPaymentVerification = (kind, id, paymentId, { status, note = '' }) =>
+  runTransaction(db, async (tx) => {
+    if (!['pending', 'verified', 'failed'].includes(status)) throw new Error('Unknown status.');
+    if (status === 'failed' && note.trim().length < 3) throw new Error('Give the reason the payment failed.');
+    const { ref, record, payment, refDoc } = await loadPayment(tx, kind, id, paymentId);
+    if (!payment.reference) throw new Error('Only UPI payments with a transaction ID are verified.');
+    const from = verificationOf(payment);
+    if (from === status) throw new Error('That payment already has this status.');
+    if (kind === 'advance' && status === 'failed' && ((record.applications || []).length || (record.refunds || []).length)) {
+      throw new Error('Part of this advance has been used or refunded, so it cannot be marked failed.');
+    }
+    const { by, at } = stamp();
+    const fields = { verification: status, verification_by: by, verification_at: at, verification_note: note.trim() };
+    if (kind !== 'advance' && from === 'failed') {
+      const payments = record.payments.map(p => (p.id === paymentId ? { ...p, ...fields } : p));
+      if (billPaid({ ...record, payments }) > money(record.total_amount)) {
+        throw new Error('The bill has been paid again since this payment failed. Restoring it would overpay the bill.');
+      }
+    }
+    patchPayment(tx, kind, ref, record, paymentId, fields, refDoc);
+    logPayment(tx, `payment_${status}`, { ...paymentLogFields(kind, record, id, payment), reason: note.trim() });
+  });
+
+// A payment entered by mistake: kept in the list with who and why, counted
+// nowhere, and its UPI transaction ID is released so it can be entered again.
+export const reverseBillPayment = (collectionName, id, paymentId, { reason }) =>
+  runTransaction(db, async (tx) => {
+    const { ref, record, payment, refDoc } = await loadPayment(tx, collectionName, id, paymentId);
+    if (payment.mode === ADVANCE_MODE) throw new Error('This part was paid from an advance. Cancel the bill instead.');
+    const { by, at } = stamp();
+    patchPayment(tx, collectionName, ref, record, paymentId, { reversed_at: at, reversed_by: by, reverse_reason: reason.trim() }, null);
+    if (refDoc?.snap.exists()) {
+      tx.update(refDoc.ref, { released: true, released_by: by, released_at: at, released_reason: reason.trim() });
+    }
+    logPayment(tx, 'payment_reversed', { ...paymentLogFields(collectionName, record, id, payment), reason: reason.trim() });
+  });
+
+// Attaches an already-uploaded proof file to a payment.
+export const attachPaymentProof = (kind, id, paymentId, proof) =>
+  runTransaction(db, async (tx) => {
+    const { ref, record, payment, refDoc } = await loadPayment(tx, kind, id, paymentId);
+    const { by, at } = stamp();
+    patchPayment(tx, kind, ref, record, paymentId, { proof: { ...proof, by, at } }, refDoc);
+    logPayment(tx, 'proof_attached', { ...paymentLogFields(kind, record, id, payment), proof_name: proof.name });
+  });
+
+// Uploads a file and attaches it. Used right after a payment is saved: the
+// payment is already safe by then, so a failed upload is reported, not fatal.
+export const attachProofSafely = async (kind, id, paymentId, file, key) => {
+  try {
+    const proof = await uploadPaymentProof(file, key || paymentId);
+    await attachPaymentProof(kind, id, paymentId, proof);
+  } catch (e) {
+    console.error('Payment proof upload failed:', e);
+    if (typeof window !== 'undefined') {
+      window.alert(`The payment was saved, but its proof could not be uploaded (${e.message}). Open Payments on that bill and attach it again.`);
+    }
+  }
+};
+
 // ---- Patient advances ------------------------------------------------------
 
-export const addAdvance = async ({ patient, amount, mode, date, note = '', reference = '' }) => {
+export const addAdvance = async ({ patient, amount, mode, date, note = '', reference = '', proofFile = null }) => {
   const value = checked(checkAmount(amount, Number.MAX_SAFE_INTEGER, 'advance amount'));
   const { by, byName, at } = stamp();
   const ref = doc(collection(db, 'patient_advances'));
@@ -190,7 +297,7 @@ export const addAdvance = async ({ patient, amount, mode, date, note = '', refer
     patient_name: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
     mrd_number: patient.mrd_number || patient.patient_number || '',
     amount: value, mode, date, note,
-    ...(needsReference(mode) ? { reference } : {}),
+    ...(needsReference(mode) ? { reference, verification: 'pending' } : {}),
     applications: [], refunds: [],
     created_by: by, created_by_name: byName, created_at: at,
   };
@@ -201,6 +308,7 @@ export const addAdvance = async ({ patient, amount, mode, date, note = '', refer
     tx.set(ref, advance);
     recordReceipts(tx, claims, [payment], party, 'advance_received');
   });
+  if (proofFile) await attachProofSafely('advance', ref.id, ref.id, proofFile, advance.reference);
   return ref;
 };
 

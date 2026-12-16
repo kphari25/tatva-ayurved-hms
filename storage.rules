@@ -23,6 +23,16 @@ service firebase.storage {
       allow delete: if true;
     }
 
+    // Proof of a UPI payment (screenshot or PDF), attached to a payment in Invoices.
+    // Signed-in staff only; files cannot be changed or removed afterwards.
+    match /payment_proofs/{key}/{fileName} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow update, delete: if false;
+    }
+
     // Vendor PDF invoices uploaded via Purchase Management > Import Invoice (PDF).
     match /vendor_invoices/{fileName} {
       allow read: if true;
