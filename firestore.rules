@@ -62,10 +62,17 @@ service cloud.firestore {
     }
 
     // One record per UPI transaction ID, so an ID can be recorded only once.
+    // Only its verification status, proof file and release (when the payment was
+    // reversed) can change; a released ID can be recorded again.
     match /payment_references/{reference} {
       allow create: if request.auth != null;
       allow read: if request.auth != null;
-      allow update, delete: if false;
+      allow update: if request.auth != null
+        && (resource.data.get('released', false) == true
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                 'verification', 'verification_by', 'verification_at', 'verification_note',
+                 'proof', 'released', 'released_by', 'released_at', 'released_reason']));
+      allow delete: if false;
     }
 
     match /appointment_delete_log/{entry} {

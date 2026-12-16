@@ -7,7 +7,8 @@ import { db } from '../lib/firebase';
 import { buildMedicineSalePrintHTML } from '../lib/medicineSalePrint';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { formatDateOnly } from '../lib/formatDate';
-import { billDue, billPaid, billStatus, formatRupees, isCancelled } from '../lib/payments';
+import { billDue, billPaid, billStatus, formatRupees, isCancelled, pendingCount } from '../lib/payments';
+import PaymentsDialog from './PaymentsDialog';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
 import { cancelBill, receiveBillPayment } from '../lib/billing';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
@@ -21,6 +22,7 @@ const MedicineBillsTab = () => {
   const [onlyDue, setOnlyDue] = useState(false);
   const [limit, setLimit] = useState(100);
   const [paying, setPaying] = useState(null);
+  const [viewPayments, setViewPayments] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const [printing, setPrinting] = useState(null);
   const printRef = useRef(null);
@@ -87,6 +89,11 @@ const MedicineBillsTab = () => {
                 <td className="py-2">
                   <div className="flex justify-end gap-2">
                     {billDue(s) > 0 && <button onClick={() => setPaying(s)} className="px-3 py-1 bg-teal-600 text-white rounded hover:bg-teal-700">Receive</button>}
+                    {(s.payments || []).length > 0 && (
+                      <button onClick={() => setViewPayments(s)} className={`px-3 py-1 border rounded ${pendingCount(s.payments) > 0 ? 'border-amber-500 text-amber-700 hover:bg-amber-50' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                        Payments{pendingCount(s.payments) > 0 ? ` (${pendingCount(s.payments)} to verify)` : ''}
+                      </button>
+                    )}
                     <button onClick={() => setPrinting(s)} className="px-3 py-1 border border-teal-600 text-teal-700 rounded hover:bg-teal-50">View / Print</button>
                     {canCancel && !isCancelled(s) && <button onClick={() => setCancelling(s)} className="px-3 py-1 border border-red-300 text-red-700 rounded hover:bg-red-50">Cancel bill</button>}
                   </div>
@@ -102,6 +109,9 @@ const MedicineBillsTab = () => {
         <button onClick={() => setLimit(limit + 100)} className="mt-3 text-sm text-teal-700 font-medium">Show more ({rows.length - limit} older)</button>
       )}
 
+      {viewPayments && (
+        <PaymentsDialog kind="medicine_sales" id={viewPayments.id} title={viewPayments.bill_number} onClose={() => setViewPayments(null)} />
+      )}
       {paying && (
         <PayDialog
           title={`Receive payment: ${paying.bill_number}`}

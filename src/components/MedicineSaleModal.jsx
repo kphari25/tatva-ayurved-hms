@@ -8,7 +8,8 @@ import { todayLocalDateStr } from '../lib/formatDate';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { medicineBillDialog } from '../lib/medicineBillWhatsApp';
 import { planNewBill, formatRupees } from '../lib/payments';
-import { saveMedicineSale, assertReferenceFree } from '../lib/billing';
+import { saveMedicineSale, assertReferenceFree, attachProofSafely } from '../lib/billing';
+import { checkProofFile } from '../lib/paymentProof';
 import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 
@@ -21,6 +22,7 @@ const emptyRow = () => ({ name: '', item_code: '', batch_number: '', quantity: 1
 // instructions text, so matching is a prefix check rather than an exact one).
 const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNames }) => {
   const [saving, setSaving] = useState(false);
+  const [proofFile, setProofFile] = useState(null);
   const [inventory, setInventory] = useState([]);
   const [patients, setPatients] = useState([]);
   const [formData, setFormData] = useState({
@@ -388,6 +390,8 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     if (paymentsNeedReference(plan.payments)) {
       const checkedRef = checkReference(formData.upi_reference);
       if (checkedRef.error) { alert(checkedRef.error); return; }
+      const proofProblem = checkProofFile(proofFile);
+      if (proofProblem) { alert(proofProblem); return; }
     }
     try {
       setSaving(true);
@@ -418,7 +422,9 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
         created_at: new Date().toISOString(),
         created_by: JSON.parse(localStorage.getItem('currentUser') || '{}').email || '',
       };
-      await saveMedicineSale(saleData);
+      const saleRef = await saveMedicineSale(saleData);
+      const upiPayment = (saleData.payments || []).find(p => p.reference);
+      if (proofFile && upiPayment) await attachProofSafely('medicine_sales', saleRef.id, upiPayment.id, proofFile, upiPayment.reference);
 
       // Deduct sold quantity from stock — this previously never happened,
       // so stock_quantity only ever went up (via purchases) and never down.
@@ -636,6 +642,14 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                 autoComplete="off"
               />
               <p className="text-xs text-gray-500 mt-1">Copy it from the payment screen. Each ID can be recorded only once.</p>
+              <label className="block text-sm font-medium text-gray-700 mt-3 mb-1">Payment proof (optional)</label>
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                className="block w-full text-sm"
+              />
+              <p className="text-xs text-gray-500 mt-1">A screenshot of the UPI success screen, or a PDF.</p>
             </div>
           )}
           </div>

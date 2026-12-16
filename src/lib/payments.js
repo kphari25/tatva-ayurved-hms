@@ -22,7 +22,14 @@ export const live = (records) => records.filter(r => !isCancelled(r));
 // A payment entered by mistake is reversed: kept, with who and why, and counted
 // nowhere.
 export const isReversed = (payment) => Boolean(payment?.reversed_at);
-export const activePayments = (list) => (list || []).filter(p => !isReversed(p));
+// A UPI payment is Pending Verification until the accountant checks it against
+// the bank, then Verified — or Failed, which counts as money never received.
+// Payments without a transaction ID (cash, card, older UPI entries) have none.
+export const VERIFICATION_LABELS = { pending: 'Pending Verification', verified: 'Verified', failed: 'Failed' };
+export const verificationOf = (payment) => payment?.verification || (payment?.reference ? 'pending' : '');
+export const isFailed = (payment) => payment?.verification === 'failed';
+export const activePayments = (list) => (list || []).filter(p => !isReversed(p) && !isFailed(p));
+export const pendingCount = (list) => (list || []).filter(p => !isReversed(p) && verificationOf(p) === 'pending').length;
 
 const sum = (list) => money(activePayments(list).reduce((total, p) => total + num(p.amount), 0));
 
@@ -43,7 +50,7 @@ export const isCreditExpense = (e) => String(e.payment_mode || '').toLowerCase()
 export const expensePaid = (e) => (isCreditExpense(e) ? sum(e.payments) : money(e.amount));
 export const expenseDue = (e) => (isCancelled(e) ? 0 : Math.max(0, money(num(e.amount) - expensePaid(e))));
 
-export const advanceBalance = (advance) => (isCancelled(advance)
+export const advanceBalance = (advance) => (isCancelled(advance) || isFailed(advance)
   ? 0
   : money(num(advance.amount) - sum(advance.applications) - sum(advance.refunds)));
 
@@ -80,6 +87,6 @@ export const planNewBill = ({ total, received, mode, date, useAdvance = false, a
   const now = received === '' || received === null || received === undefined ? left : money(received);
   if (now < 0) return { error: 'The amount received cannot be negative.' };
   if (now > left) return { error: `The amount received cannot be more than ${formatRupees(left)}.` };
-  if (now > 0) payments.push({ id: newId(), date, mode, amount: now, ...(reference ? { reference } : {}), by: user, at });
+  if (now > 0) payments.push({ id: newId(), date, mode, amount: now, ...(reference ? { reference, verification: 'pending' } : {}), by: user, at });
   return { payments, applications, status: billStatus({ total_amount: total, payments }) };
 };

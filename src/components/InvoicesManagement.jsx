@@ -20,7 +20,8 @@ import AdvancesTab from './AdvancesTab';
 import PaymentLogTab from './PaymentLogTab';
 import StatusBadge from './StatusBadge';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
-import { billDue, billPaid, billStatus, formatRupees, isCancelled, live } from '../lib/payments';
+import { billDue, billPaid, billStatus, formatRupees, isCancelled, live, pendingCount } from '../lib/payments';
+import PaymentsDialog from './PaymentsDialog';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
 import { cancelBill, receiveBillPayment } from '../lib/billing';
 
@@ -72,6 +73,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
   const [tab, setTab] = useState('invoices');
   const [onlyDue, setOnlyDue] = useState(false);
   const [paying, setPaying] = useState(null);
+  const [viewPayments, setViewPayments] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const canCancel = canCancelRecords(getCurrentUser());
   const [stats, setStats] = useState({
@@ -620,6 +622,15 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
                             Receive
                           </button>
                         )}
+                        {(invoice.payments || []).length > 0 && (
+                          <button
+                            onClick={() => setViewPayments(invoice)}
+                            className={`inline-flex items-center gap-1 px-3 py-1 border text-sm rounded ${pendingCount(invoice.payments) > 0 ? 'border-amber-500 text-amber-700 hover:bg-amber-50' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                            title="Transaction IDs, verification and proof"
+                          >
+                            Payments{pendingCount(invoice.payments) > 0 ? ` (${pendingCount(invoice.payments)} to verify)` : ''}
+                          </button>
+                        )}
                         <button
                           onClick={() => setViewInvoice(invoice)}
                           className="inline-flex items-center gap-1 px-3 py-1 border border-teal-600 text-teal-700 text-sm rounded hover:bg-teal-50"
@@ -663,6 +674,14 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
 
       </>)}
 
+      {viewPayments && (
+        <PaymentsDialog
+          kind="invoices"
+          id={viewPayments.id}
+          title={viewPayments.invoice_number || viewPayments.patient_name}
+          onClose={(changed) => { setViewPayments(null); if (changed) loadInvoices(); }}
+        />
+      )}
       {paying && (
         <PayDialog
           title={`Receive payment: ${paying.invoice_number || paying.patient_name}`}

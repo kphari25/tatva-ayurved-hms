@@ -5,7 +5,8 @@ import { Plus, X } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { formatDateOnly } from '../lib/formatDate';
-import { advanceBalance, formatRupees, isCancelled } from '../lib/payments';
+import { advanceBalance, formatRupees, isCancelled, verificationOf, VERIFICATION_LABELS } from '../lib/payments';
+import PaymentsDialog from './PaymentsDialog';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
 import { addAdvance, cancelAdvance, refundAdvance } from '../lib/billing';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
@@ -21,6 +22,7 @@ const AdvancesTab = ({ patients }) => {
   const [patient, setPatient] = useState(null);
   const [refunding, setRefunding] = useState(null);
   const [cancelling, setCancelling] = useState(null);
+  const [viewing, setViewing] = useState(null);
 
   useEffect(() => onSnapshot(
     collection(db, 'patient_advances'),
@@ -73,13 +75,19 @@ const AdvancesTab = ({ patients }) => {
                   {a.note && <div className="text-xs text-gray-500">{a.note}</div>}
                   {isCancelled(a) && <div className="text-xs">Cancelled: {a.cancel_reason} ({a.cancelled_by})</div>}
                 </td>
-                <td className="py-2 pr-3">{a.mode}</td>
+                <td className="py-2 pr-3">
+                  {a.mode}
+                  {!isCancelled(a) && verificationOf(a) && (
+                    <div className={`text-xs font-semibold ${verificationOf(a) === 'verified' ? 'text-green-700' : verificationOf(a) === 'failed' ? 'text-red-700' : 'text-amber-700'}`}>{VERIFICATION_LABELS[verificationOf(a)]}</div>
+                  )}
+                </td>
                 <td className={`py-2 pr-3 text-right ${isCancelled(a) ? 'line-through' : ''}`}>{formatRupees(a.amount)}</td>
                 <td className="py-2 pr-3 text-right">{formatRupees(total(a.applications))}</td>
                 <td className="py-2 pr-3 text-right">{formatRupees(total(a.refunds))}</td>
                 <td className="py-2 pr-3 text-right font-semibold">{formatRupees(advanceBalance(a))}</td>
                 <td className="py-2">
                   <div className="flex justify-end gap-2">
+                    {!isCancelled(a) && <button onClick={() => setViewing(a)} className="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50">Payment</button>}
                     {canManage && advanceBalance(a) > 0 && <button onClick={() => setRefunding(a)} className="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50">Refund</button>}
                     {canManage && !isCancelled(a) && !a.applications?.length && !a.refunds?.length && (
                       <button onClick={() => setCancelling(a)} className="px-3 py-1 border border-red-300 text-red-700 rounded hover:bg-red-50">Cancel</button>
@@ -93,6 +101,7 @@ const AdvancesTab = ({ patients }) => {
         </table>
       </div>
 
+      {viewing && <PaymentsDialog kind="advance" id={viewing.id} title={viewing.patient_name} onClose={() => setViewing(null)} />}
       {picking && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white text-gray-900 rounded-xl shadow-2xl max-w-lg w-full p-6">

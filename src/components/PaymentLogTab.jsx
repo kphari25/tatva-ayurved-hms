@@ -14,6 +14,11 @@ const ACTIONS = {
   advance_refunded: 'Advance refunded',
   advance_cancelled: 'Advance cancelled',
   bill_cancelled: 'Bill cancelled',
+  payment_verified: 'Payment verified',
+  payment_failed: 'Payment failed',
+  payment_pending: 'Set to pending',
+  payment_reversed: 'Payment reversed',
+  proof_attached: 'Proof attached',
 };
 
 const fmtDateTime = (iso) => {
