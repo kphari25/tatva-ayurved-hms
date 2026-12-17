@@ -9,9 +9,9 @@ import { db } from '../lib/firebase';
 import { formatDateOnly } from '../lib/formatDate';
 import { ADVANCE_MODE, VERIFICATION_LABELS, formatRupees, isCancelled, isReversed, verificationOf } from '../lib/payments';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
-import { attachProofSafely, reverseBillPayment, setPaymentVerification } from '../lib/billing';
+import { attachProofSafely, changeBillPaymentMode, reverseBillPayment, setPaymentVerification } from '../lib/billing';
 import { checkProofFile } from '../lib/paymentProof';
-import { CancelDialog } from './MoneyDialogs';
+import { CancelDialog, ChangeModeDialog } from './MoneyDialogs';
 
 const BADGE = {
   pending: 'bg-amber-100 text-amber-800',
@@ -29,7 +29,7 @@ const PaymentsDialog = ({ kind, id, title, onClose }) => {
   const [record, setRecord] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [acting, setActing] = useState(null); // { type: 'fail' | 'reverse', payment }
+  const [acting, setActing] = useState(null); // { type: 'fail' | 'reverse' | 'mode', payment }
   const changed = useRef(false);
   const fileInput = useRef(null);
   const proofFor = useRef(null);
@@ -104,6 +104,7 @@ const PaymentsDialog = ({ kind, id, title, onClose }) => {
                       <td className="py-2 pr-3 whitespace-nowrap">{formatDateOnly(p.date)}</td>
                       <td className="py-2 pr-3">
                         {p.mode}
+                        {p.mode_changed && <div className="text-xs text-gray-500">Changed from {p.mode_changed.from}: {p.mode_changed.reason}</div>}
                         {p.reference && <div className="font-mono text-xs break-all">{p.reference}</div>}
                         {p.note && <div className="text-xs text-gray-500">{p.note}</div>}
                         {reversed && <div className="text-xs">Reversed: {p.reverse_reason} ({p.reversed_by})</div>}
@@ -138,6 +139,10 @@ const PaymentsDialog = ({ kind, id, title, onClose }) => {
                               <button onClick={() => setActing({ type: 'fail', payment: p })} disabled={!!busy}
                                 className="px-3 py-1 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 disabled:opacity-50">Failed</button>
                             )}
+                            {canManage && kind !== 'advance' && !fromAdvance && status !== 'failed' && (
+                              <button onClick={() => setActing({ type: 'mode', payment: p })} disabled={!!busy}
+                                className="px-3 py-1 border border-teal-400 text-teal-700 rounded-lg hover:bg-teal-50 disabled:opacity-50">Change method</button>
+                            )}
                             {canManage && kind !== 'advance' && !fromAdvance && (
                               <button onClick={() => setActing({ type: 'reverse', payment: p })} disabled={!!busy}
                                 className="px-3 py-1 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50">Reverse</button>
@@ -154,7 +159,7 @@ const PaymentsDialog = ({ kind, id, title, onClose }) => {
           )}
           <p className="mt-4 text-xs text-gray-500">
             {canManage
-              ? 'Verify a UPI payment once it shows in the bank statement. Mark it Failed if the money never arrived (it then counts as unpaid). Reverse only a payment entered by mistake. To change an amount, reverse it and enter it again.'
+              ? 'Verify a UPI payment once it shows in the bank statement. Mark it Failed if the money never arrived (it then counts as unpaid). Use Change method when a payment was entered with the wrong method (for example Card instead of UPI). Reverse only a payment entered by mistake. To change an amount, reverse it and enter it again.'
               : 'Only an admin or the accountant can verify, fail or reverse a payment. Anyone can attach proof.'}
           </p>
         </div>
@@ -166,6 +171,15 @@ const PaymentsDialog = ({ kind, id, title, onClose }) => {
           explanation="Use this when the money never reached the bank. The payment stays listed but counts as not received, so the amount is due again."
           submitLabel="Mark failed"
           onSave={({ reason }) => setPaymentVerification(kind, id, acting.payment.id, { status: 'failed', note: reason })}
+          onClose={(saved) => { setActing(null); if (saved) changed.current = true; }}
+        />
+      )}
+      {acting?.type === 'mode' && (
+        <ChangeModeDialog
+          title="Change payment method"
+          summary={`${formatRupees(acting.payment.amount)} paid on ${formatDateOnly(acting.payment.date)}, now recorded as ${acting.payment.mode}`}
+          currentMode={acting.payment.mode}
+          onSave={({ mode, reference, reason }) => changeBillPaymentMode(kind, id, acting.payment.id, { mode, reference, reason })}
           onClose={(saved) => { setActing(null); if (saved) changed.current = true; }}
         />
       )}

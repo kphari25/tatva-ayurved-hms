@@ -18,6 +18,7 @@ const ACTIONS = {
   payment_failed: 'Payment failed',
   payment_pending: 'Set to pending',
   payment_reversed: 'Payment reversed',
+  payment_mode_changed: 'Method changed',
   proof_attached: 'Proof attached',
 };
 
@@ -106,7 +107,7 @@ const PaymentLogTab = () => {
                 </td>
                 <td className="py-2 pr-3">{e.patient_name || '—'} <span className="text-gray-400">{e.mrd_number}</span></td>
                 <td className="py-2 pr-3 whitespace-nowrap">{e.bill_number || (e.bill_kind === 'advance' ? 'Advance' : '—')}</td>
-                <td className="py-2 pr-3">{e.mode || e.refund_mode || '—'}</td>
+                <td className="py-2 pr-3">{e.previous_mode ? `${e.previous_mode} → ${e.mode}` : (e.mode || e.refund_mode || '—')}</td>
                 <td className="py-2 pr-3 font-mono text-xs">{e.reference || '—'}</td>
                 <td className="py-2 text-right font-semibold">{formatRupees(e.amount)}</td>
               </tr>
