@@ -45,6 +45,11 @@ export default async function handler(req, res) {
     return;
   }
 
+  // One appointment per line needs the doctor_daily_schedule_2/4/6/8/12 templates approved
+  // (see DAILY_LIST_SIZES); until WHATSAPP_DOCTOR_SCHEDULE_LIST=true the single-line
+  // doctor_daily_schedule is used.
+  const perLine = process.env.WHATSAPP_DOCTOR_SCHEDULE_LIST === 'true';
+
   try {
     const db = getAdminDb();
     const date = todayInIndia();
@@ -61,7 +66,7 @@ export default async function handler(req, res) {
 
     const results = [];
     for (const doctor of doctors) {
-      const template = buildDoctorDailyTemplate(doctor, date, appointments);
+      const template = buildDoctorDailyTemplate(doctor, date, appointments, { perLine });
       if (!template) continue;
       if (dry) {
         results.push({ doctor: doctor.name, status: 'dry run', appointments: template.count, params: template.params });

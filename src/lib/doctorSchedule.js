@@ -3,7 +3,7 @@
 // Pure, and imported by both the browser and the server (api/cron-doctor-schedule.js),
 // so imports carry the .js extension.
 //
-// Template variables can't hold line breaks, so appointments are joined with " | ".
+// Template variables can't hold line breaks, so appointments are numbered and joined with " | ".
 import { durationOf, toMinutes, fmtClock } from './appointmentDuration.js';
 import { normalizeDocName } from './doctorList.js';
 import { withDrPrefix } from './formatDoctorName.js';
@@ -19,6 +19,21 @@ export const DOCTOR_SCHEDULE_TEMPLATES = {
     body: 'Hello {{1}}, schedule update at Tatva Ayurved: {{2}}. Patient: {{3}} ({{4}}). Date: {{5}} at {{6}}.',
   },
 };
+
+// The same 7:00 AM message with one appointment per line. A variable can't hold a line
+// break but the template body can, so each appointment gets its own variable. Meta needs
+// every variable filled, so there is one template per size and the smallest that fits is
+// used (an unused slot shows "-"). Submit each in WhatsApp Manager (Utility), wording exact:
+//   doctor_daily_schedule_N:  "Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:"
+//   then a blank line, one line per slot {{4}} to {{N+3}}, a blank line, and "Have a good day."
+export const DAILY_LIST_SIZES = [2, 4, 6, 8, 12];
+export const dailyListTemplateBody = (size) => [
+  'Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:',
+  '',
+  ...Array.from({ length: size }, (_, i) => `{{${i + 4}}}`),
+  '',
+  'Have a good day.',
+].join('\n');
 
 const MAX_PARAM = 900; // WhatsApp allows 1024 characters in a variable
 
@@ -40,11 +55,27 @@ export const isAppointmentOfDoctor = (apt, doctor) => {
   return !!apt.doctorName && normalizeDocName(apt.doctorName) === normalizeDocName(doctor.name);
 };
 
+// "7:00 AM-8:00 AM" -> "7:00-8:00 AM" when both ends share AM/PM, to keep each line short.
+const spanLabel = (start, end) => {
+  const s = fmtClock(start);
+  const e = fmtClock(end);
+  return s.slice(-2) === e.slice(-2) ? `${s.slice(0, -3)}-${e}` : `${s}-${e}`;
+};
+
+// The patient's name only: the MRD / IP number the Scheduling page appends is dropped,
+// and "Mr.Sujith" becomes "Mr. Sujith".
+export const cleanPatientName = (p) => oneLine(p)
+  .replace(/\s*\b(?:MRD|IPNO|IP\s*NO)\b\s*[:.#-]?\s*[\w-]*\s*\/?/gi, ' ')
+  .replace(/\b(Mr|Mrs|Ms|Dr|Master|Baby)\.(?=\S)/gi, '$1. ')
+  .replace(/[\s/,-]+$/, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+// One line per appointment: the time slot in bold (WhatsApp *bold*), then the patient.
 const sessionText = (a) => {
   const start = toMinutes(a.time);
-  const when = start === null ? 'Time not set' : `${fmtClock(start)}-${fmtClock(start + durationOf(a))}`;
-  const detail = [a.type, a.therapy_room].filter(Boolean).join(', ');
-  return `${when} ${oneLine(a.patient) || 'Patient'}${detail ? ` (${oneLine(detail)})` : ''}`;
+  const when = start === null ? 'Time not set' : spanLabel(start, start + durationOf(a));
+  return `*${when}* - ${cleanPatientName(a.patient) || 'Patient'}`;
 };
 
 // The doctor's live (not cancelled) appointments of one date, earliest first.
@@ -53,10 +84,24 @@ export const doctorDay = (appointments, doctor, date) => appointments
   .sort((a, b) => (toMinutes(a.time) ?? Infinity) - (toMinutes(b.time) ?? Infinity));
 
 // The 7:00 AM message. Returns null when the doctor has nothing booked that day.
-export const buildDoctorDailyTemplate = (doctor, date, appointments) => {
+// With { perLine: true } the appointments go one per variable (see DAILY_LIST_SIZES).
+export const buildDoctorDailyTemplate = (doctor, date, appointments, { perLine = false } = {}) => {
   const day = doctorDay(appointments, doctor, date);
   if (day.length === 0) return null;
   const lines = day.map(sessionText);
+  if (perLine) {
+    const top = DAILY_LIST_SIZES[DAILY_LIST_SIZES.length - 1];
+    const slots = lines.length <= top ? lines : [...lines.slice(0, top - 1), `+${lines.length - (top - 1)} more - see the Scheduling page`];
+    const size = DAILY_LIST_SIZES.find(n => n >= slots.length);
+    return {
+      name: `doctor_daily_schedule_${size}`,
+      params: [
+        withDrPrefix(doctor.name), dateLabel(date), `${day.length} appointment${day.length === 1 ? '' : 's'}`,
+        ...slots, ...Array(size - slots.length).fill('-'),
+      ],
+      count: day.length,
+    };
+  }
   let list = lines.join(' | ');
   if (list.length > MAX_PARAM) {
     let shown = lines.length;
