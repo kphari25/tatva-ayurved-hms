@@ -18,6 +18,7 @@ import WhatsAppSendDialog from './WhatsAppSendDialog';
 import MedicineBillsTab from './MedicineBillsTab';
 import AdvancesTab from './AdvancesTab';
 import PaymentLogTab from './PaymentLogTab';
+import BankReconciliationTab from './BankReconciliationTab';
 import StatusBadge from './StatusBadge';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
 import { billDue, billPaid, billStatus, formatRupees, isCancelled, live, pendingCount } from '../lib/payments';
@@ -31,6 +32,7 @@ const TABS = [
   { id: 'internal', label: INTERNAL_USE_LABEL },
   { id: 'advances', label: 'Patient Advances' },
   { id: 'paymentlog', label: 'Payment Log', staffOnly: true },
+  { id: 'reconcile', label: 'Bank Reconciliation', staffOnly: true },
 ];
 
 // The modes actually used to pay, once payments are tracked on the invoice.
@@ -395,6 +397,7 @@ const InvoicesManagement = ({ initialPatientId, onInitialPatientHandled }) => {
       {tab === 'internal' && <InternalUseTab />}
       {tab === 'advances' && <AdvancesTab patients={patients} />}
       {tab === 'paymentlog' && canCancel && <PaymentLogTab />}
+      {tab === 'reconcile' && canCancel && <BankReconciliationTab />}
 
       {tab === 'invoices' && (<>
       {/* Stats Cards */}
