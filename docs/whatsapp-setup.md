@@ -93,25 +93,14 @@ Sent by `api/cron-doctor-schedule.js` (Vercel Cron, 7:00 AM India time) and by `
 | Name | Variables (in order) | Text |
 |---|---|---|
 | `doctor_schedule_update` | 1 doctor, 2 change, 3 patient, 4 type/room, 5 date, 6 time | Hello {{1}}, schedule update at Tatva Ayurved: {{2}}. Patient: {{3}} ({{4}}). Date: {{5}} at {{6}}. |
-| `doctor_daily_schedule` (single line, used until the five below are approved) | 1 doctor, 2 date, 3 count, 4 list | Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}: {{4}} |
-| `doctor_daily_schedule_2`, `_4`, `_6`, `_8`, `_12` (one appointment per line) | 1 doctor, 2 date, 3 count, then one variable per appointment slot ({{4}} to {{N+3}}) | See below |
+| `doctor_daily_schedule` (single line, used until the four below are approved) | 1 doctor, 2 date, 3 count, 4 list | Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}: {{4}} |
+| `doctor_daily_schedule_3`, `_6`, `_9`, `_12` (one appointment per line) | 1 doctor, 2 date, 3 count, then one variable per appointment slot ({{4}} to {{N+3}}) | See below |
 
-A variable can't hold a line break, but the template body can, so the one-per-line version gives each appointment its own variable. Meta needs every variable filled, so there is one template per size; the smallest that fits is used and an unused slot shows "-". More than 12 appointments: the 12th line reads "+N more - see the Scheduling page". Each line is the time slot in bold and the patient's name only (no MRD/IP number), e.g. `*7:00-8:00 AM* - Mr. Sujith Kumar`.
+A variable can't hold a line break, but the template body can, so the one-per-line version gives each appointment its own variable. Meta needs every variable filled, so there is one template per size (3, 6, 9 and 12 appointments); the smallest that fits is used and an unused slot shows "-". More than 12 appointments: the 12th line reads "+N more - see the Scheduling page". Each line is the time slot in bold and the patient's name only (no MRD/IP number), e.g. `*7:00-8:00 AM* - Mr. Sujith Kumar`.
 
-Create all five as Utility / English, line breaks exactly as shown (a blank line before the list and before "Have a good day."). `dailyListTemplateBody(size)` in `doctorSchedule.js` returns the same text.
+Create all four as Utility / English, line breaks exactly as shown (a blank line before the list and before "Have a good day."). `dailyListTemplateBody(size)` in `doctorSchedule.js` returns the same text.
 
-**`doctor_daily_schedule_2`**
-
-```
-Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
-
-{{4}}
-{{5}}
-
-Have a good day.
-```
-
-**`doctor_daily_schedule_4`**
+**`doctor_daily_schedule_3`**
 
 ```
 Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
@@ -119,7 +108,6 @@ Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
 {{4}}
 {{5}}
 {{6}}
-{{7}}
 
 Have a good day.
 ```
@@ -139,7 +127,7 @@ Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
 Have a good day.
 ```
 
-**`doctor_daily_schedule_8`**
+**`doctor_daily_schedule_9`**
 
 ```
 Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
@@ -152,6 +140,7 @@ Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
 {{9}}
 {{10}}
 {{11}}
+{{12}}
 
 Have a good day.
 ```
@@ -177,7 +166,7 @@ Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:
 Have a good day.
 ```
 
-Switching on: `WHATSAPP_DOCTOR_SCHEDULE_ENABLED=true` turns the 7 AM job on (needs `CRON_SECRET` too); `WHATSAPP_DOCTOR_SCHEDULE_LIST=true` switches it to the per-line templates once all five are approved. Test with `/api/cron-doctor-schedule?dry=1` and the same `Authorization: Bearer <CRON_SECRET>` header, which shows each doctor's message without sending.
+Switching on: `WHATSAPP_DOCTOR_SCHEDULE_ENABLED=true` turns the 7 AM job on (needs `CRON_SECRET` too); `WHATSAPP_DOCTOR_SCHEDULE_LIST=true` switches it to the per-line templates once all four are approved. Test with `/api/cron-doctor-schedule?dry=1` and the same `Authorization: Bearer <CRON_SECRET>` header, which shows each doctor's message without sending.
 
 ### Rules Meta enforced (learned the hard way)
 - A template **cannot start or end with a variable** (a closing sentence after the last variable fixes it).
