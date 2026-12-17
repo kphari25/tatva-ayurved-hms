@@ -65,6 +65,46 @@ const useSubmit = (onClose) => {
   return { saving, error, setError, run };
 };
 
+// Correcting how a payment was made. onSave gets { mode, reference, reason }; the
+// transaction ID is asked for only when the new method is UPI.
+export const ChangeModeDialog = ({ title, summary, currentMode, onSave, onClose }) => {
+  const modes = RECEIPT_MODES.filter(m => m !== currentMode);
+  const [mode, setMode] = useState(modes.includes('UPI') ? 'UPI' : modes[0]);
+  const [reference, setReference] = useState('');
+  const [reason, setReason] = useState('');
+  const { saving, error, setError, run } = useSubmit(onClose);
+  const wantsReference = needsReference(mode);
+
+  const submit = () => {
+    if (wantsReference) {
+      const checkedRef = checkReference(reference);
+      if (checkedRef.error) return setError(checkedRef.error);
+      return run(() => onSave({ mode, reference: checkedRef.reference, reason: reason || 'Entered with the wrong method' }));
+    }
+    return run(() => onSave({ mode, reference: '', reason: reason || 'Entered with the wrong method' }));
+  };
+
+  return (
+    <Shell title={title} color="bg-teal-600" onClose={() => onClose(false)} onSubmit={submit} saving={saving} submitLabel="Change method" error={error}>
+      {summary && <p className="text-sm text-gray-600">{summary}</p>}
+      <Field label="Actually paid by">
+        <select value={mode} onChange={(e) => { setMode(e.target.value); setError(''); }} className={inputCls}>
+          {modes.map(m => <option key={m} value={m}>{m}</option>)}
+        </select>
+      </Field>
+      {wantsReference && (
+        <Field label="UPI transaction ID">
+          <input type="text" value={reference} onChange={(e) => { setReference(e.target.value); setError(''); }} className={inputCls} placeholder="12-digit UTR / transaction ID" autoComplete="off" />
+        </Field>
+      )}
+      <Field label="Reason (optional)">
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} placeholder="Entered with the wrong method" />
+      </Field>
+      <p className="text-xs text-gray-500">The amount and date stay the same. The change is kept in the Payment Log{wantsReference ? ', and the UPI payment goes to Pending Verification' : ''}.</p>
+    </Shell>
+  );
+};
+
 // `due` is both the suggested and the largest amount; leave it undefined for no
 // limit (a new advance). onSave gets { amount, mode, date, note } and, for money
 // received (`askReference`), the bank's transaction ID when the mode is UPI.

@@ -5,8 +5,8 @@ import { collection, doc, getDoc, runTransaction, updateDoc, increment } from 'f
 import { db } from './firebase';
 import { getCurrentUser, expenseSnapshot } from './expenses';
 import {
-  ADVANCE_MODE, activePayments, advanceBalance, billDue, billPaid, billStatus, checkAmount,
-  expenseDue, isCancelled, isReversed, money, newId, verificationOf,
+  ADVANCE_MODE, RECEIPT_MODES, activePayments, advanceBalance, billDue, billPaid, billStatus, checkAmount,
+  expenseDue, isCancelled, isFailed, isReversed, money, newId, verificationOf,
 } from './payments';
 import { uploadPaymentProof } from './paymentProof';
 import { checkReference, duplicateReferenceMessage, needsReference, referenceDocId } from './paymentReference';
@@ -261,6 +261,51 @@ export const reverseBillPayment = (collectionName, id, paymentId, { reason }) =>
       tx.update(refDoc.ref, { released: true, released_by: by, released_at: at, released_reason: reason.trim() });
     }
     logPayment(tx, 'payment_reversed', { ...paymentLogFields(collectionName, record, id, payment), reason: reason.trim() });
+  });
+
+// Corrects how a bill payment was made (e.g. keyed as Card, actually UPI). The amount
+// and date stay; the old mode is kept on the payment with who changed it and why.
+// Moving to UPI needs the bank's transaction ID (reserved like any UPI receipt, and
+// Pending Verification); moving away from UPI releases the old ID so it can be used again.
+export const changeBillPaymentMode = (collectionName, id, paymentId, { mode, reference = '', reason = '' }) =>
+  runTransaction(db, async (tx) => {
+    if (collectionName === 'patient_advances') throw new Error('Change the method on bills only.');
+    if (!RECEIPT_MODES.includes(mode)) throw new Error('Choose how the payment was made.');
+    if (reason.trim().length < 3) throw new Error('Give the reason for the change.');
+    const { ref, record, payment, refDoc } = await loadPayment(tx, collectionName, id, paymentId);
+    if (payment.mode === ADVANCE_MODE) throw new Error('This part was paid from an advance, so its method cannot be changed.');
+    if (isFailed(payment)) throw new Error('This payment is marked failed. Its method cannot be changed.');
+    if (payment.mode === mode) throw new Error(`This payment is already recorded as ${mode}.`);
+    let claim = null;
+    if (needsReference(mode)) {
+      const checkedRef = checkReference(reference);
+      if (checkedRef.error) throw new Error(checkedRef.error);
+      const rr = doc(db, 'payment_references', referenceDocId(checkedRef.reference));
+      const snap = await tx.get(rr);
+      if (snap.exists() && !snap.data().released) throw new Error(duplicateReferenceMessage(snap.data()));
+      claim = { ref: rr, reference: checkedRef.reference };
+    }
+    const { by, at } = stamp();
+    const fields = {
+      mode,
+      reference: claim ? claim.reference : '',
+      verification: claim ? 'pending' : '',
+      mode_changed: { from: payment.mode, by, at, reason: reason.trim() },
+    };
+    const payments = record.payments.map(p => (p.id === paymentId ? { ...p, ...fields } : p));
+    const modes = [...new Set(activePayments(payments).filter(p => p.mode !== ADVANCE_MODE).map(p => p.mode))];
+    tx.update(ref, { payments, ...(modes.length === 1 ? { payment_mode: modes[0] } : {}) });
+    const party = partyOf(partyKind(collectionName), record, id);
+    if (refDoc?.snap.exists() && !refDoc.snap.data().released) {
+      tx.update(refDoc.ref, { released: true, released_by: by, released_at: at, released_reason: `Method changed to ${mode}: ${reason.trim()}` });
+    }
+    if (claim) {
+      writeReferences(tx, [{ ref: claim.ref, reference: claim.reference, payment: { ...payment, ...fields } }], party);
+    }
+    logPayment(tx, 'payment_mode_changed', {
+      ...party, amount: payment.amount, mode, previous_mode: payment.mode, date: payment.date, payment_id: payment.id,
+      reference: fields.reference, reason: reason.trim(),
+    });
   });
 
 // Attaches an already-uploaded proof file to a payment.
