@@ -3,7 +3,7 @@ import { Utensils, Plus, Search, Edit, Trash2, Save, X, Printer, MessageCircle, 
 import DietStart from './DietStart';
 import { collection, getDocs, getDoc, setDoc, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, dayHasContent, dayIndexOn, isoDate, selectDays, templateFromForm, applyTemplate } from '../lib/dietPlan';
+import { patientFullName, isAdmittedIP, searchPatients, dietPlanMessage, buildDietPlanHTML, MEALS, emptyDay, dietPlanDays, resizeDays, weeklyDays, sameMenus, WEEKDAYS, dayHasContent, dayIndexOn, isoDate, selectDays, templateFromForm, applyTemplate } from '../lib/dietPlan';
 import { toWhatsAppNumber, dietPlanTemplate, dietPlanPdfEnabled } from '../lib/whatsapp';
 import { buildDietPlanPdfBase64, dietPlanPdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
@@ -18,6 +18,8 @@ const MEAL_HINTS = {
   dinner: 'e.g., Roti, Sabzi, Soup',
 };
 const shortDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+// "Tue, 17 Dec" — the weekday matters for weekly templates.
+const chipDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
 const longDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '');
 
 // A new plan: today, one day. Each day has its own menu (see lib/dietPlan.js).
@@ -124,10 +126,19 @@ const DietModule = () => {
 
   // A new plan for a patient (if given), blank or filled from a template.
   const openNewForm = (patient = null, template = null) => {
-    const base = patient
+    let base = patient
       ? { ...blankForm(), patient_id: patient.id, patient_name: patientFullName(patient) }
       : blankForm();
-    showForm('plan', template ? applyTemplate(base, template) : base, { patient });
+    let options = {};
+    if (template?.weekly) {
+      // A weekly template starts on the day the patient checked in and runs for their
+      // expected stay (a week if none is set), each date on its own weekday's menu.
+      const checkIn = patient?.admission_date;
+      const stay = parseInt(patient?.expected_stay_days, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(checkIn || '')) base = { ...base, start_date: checkIn };
+      options = { count: Math.min(MAX_DAYS, stay > 0 ? stay : 7) };
+    }
+    showForm('plan', template ? applyTemplate(base, template, options) : base, { patient });
   };
 
   // Templates have no patient or dates: just a name and the menus.
@@ -222,8 +233,10 @@ const DietModule = () => {
 
     try {
       const first = formData.days[0] || emptyDay();
+      // weekly / weekly_menus only drive the editor; they are not part of a saved plan.
+      const { weekly, weekly_menus, ...planFields } = formData;
       const dietData = {
-        ...formData,
+        ...planFields,
         // Day 1's meals are also kept on the plan itself for anything that still reads the old layout.
         ...Object.fromEntries(MEALS.map(([key]) => [key, first[key] || ''])),
         num_days: formData.days.length,
@@ -261,7 +274,26 @@ const DietModule = () => {
 
   const setStartDate = (value) => {
     if (!value) return;
-    setFormData(f => ({ ...f, start_date: value, days: resizeDays(f.days, value, f.days.length) }));
+    setFormData(f => {
+      if (f.weekly_menus) {
+        // Menus from a weekly template follow the weekday of each date. Hand-edited
+        // days are only replaced if the user agrees.
+        const untouched = sameMenus(f.days, weeklyDays(f.weekly_menus, f.start_date, f.days.length));
+        if (untouched || window.confirm('Move every day to the menu of its new weekday? Changes you made to individual days will be lost.')) {
+          return { ...f, start_date: value, days: weeklyDays(f.weekly_menus, value, f.days.length) };
+        }
+      }
+      return { ...f, start_date: value, days: resizeDays(f.days, value, f.days.length, f.weekly_menus) };
+    });
+  };
+
+  // Template editor: a weekly template is always 7 menus, Monday to Sunday.
+  const setWeekly = (on) => {
+    if (on && formData.days.slice(7).some(dayHasContent) && !window.confirm('A weekly template has only 7 days. Remove the menus after day 7?')) return;
+    setFormData(f => (on
+      ? { ...f, weekly: true, days: Array.from({ length: 7 }, (_, i) => f.days[i] || emptyDay()) }
+      : { ...f, weekly: false }));
+    if (on) { setCountText('7'); setActiveDay(a => Math.min(a, 6)); }
   };
 
   // Cuts or extends the plan to this many days, keeping the menus already entered.
@@ -274,7 +306,7 @@ const DietModule = () => {
       setCountText(String(formData.days.length));
       return;
     }
-    setFormData(f => ({ ...f, days: resizeDays(f.days, f.start_date, count) }));
+    setFormData(f => ({ ...f, days: resizeDays(f.days, f.start_date, count, f.weekly_menus) }));
     setActiveDay(a => Math.min(a, count - 1));
   };
 
@@ -435,6 +467,18 @@ const DietModule = () => {
                   autoFocus
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 />
+                <label className="mt-3 flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={!!formData.weekly}
+                    onChange={(e) => setWeekly(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium">Weekly template (Monday to Sunday)</span>
+                    <span className="block text-xs text-gray-500">One menu per weekday. When assigned, the plan starts on the day the patient checks in and each date gets its own weekday's menu — a Tuesday check-in starts with Tuesday's menu.</span>
+                  </span>
+                </label>
               </div>
             ) : (
               <div className="mb-6 p-3 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center gap-3">
@@ -554,18 +598,19 @@ const DietModule = () => {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Number of Days</label>
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => applyDayCount(formData.days.length - 1)} disabled={formData.days.length <= 1} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day fewer">−</button>
+                  <button type="button" onClick={() => applyDayCount(formData.days.length - 1)} disabled={formData.days.length <= 1 || (isTemplate && formData.weekly)} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day fewer">−</button>
                   <input
                     type="number"
                     min="1"
                     max={MAX_DAYS}
                     value={countText}
+                    disabled={isTemplate && formData.weekly}
                     onChange={(e) => setCountText(e.target.value)}
                     onBlur={() => applyDayCount(parseInt(countText, 10))}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyDayCount(parseInt(countText, 10)); } }}
                     className="w-full min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-center"
                   />
-                  <button type="button" onClick={() => applyDayCount(formData.days.length + 1)} disabled={formData.days.length >= MAX_DAYS} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day more">+</button>
+                  <button type="button" onClick={() => applyDayCount(formData.days.length + 1)} disabled={formData.days.length >= MAX_DAYS || (isTemplate && formData.weekly)} className="w-9 h-10 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40" title="One day more">+</button>
                 </div>
               </div>
             </div>
@@ -607,8 +652,8 @@ const DietModule = () => {
                     title={longDate(d.date)}
                     className={`px-3 py-1.5 rounded-lg border text-sm text-left ${i === activeDay ? 'bg-green-600 border-green-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
                   >
-                    <span className="font-medium">Day {i + 1}</span>
-                    <span className={`ml-2 text-xs ${i === activeDay ? 'text-green-100' : 'text-gray-500'}`}>{shortDate(d.date)}</span>
+                    <span className="font-medium">{isTemplate && formData.weekly ? WEEKDAYS[i] : `Day ${i + 1}`}</span>
+                    <span className={`ml-2 text-xs ${i === activeDay ? 'text-green-100' : 'text-gray-500'}`}>{isTemplate ? '' : chipDate(d.date)}</span>
                     {dayHasContent(d) && <span className={`ml-1.5 inline-block w-1.5 h-1.5 rounded-full align-middle ${i === activeDay ? 'bg-white' : 'bg-green-500'}`} title="Menu entered" />}
                   </button>
                 ))}
@@ -617,7 +662,7 @@ const DietModule = () => {
               {formData.days[activeDay] && (
                 <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <p className="font-medium text-gray-800">Day {activeDay + 1} of {formData.days.length}{isTemplate ? '' : ` · ${longDate(formData.days[activeDay].date)}`}</p>
+                    <p className="font-medium text-gray-800">{isTemplate && formData.weekly ? WEEKDAYS[activeDay] : `Day ${activeDay + 1} of ${formData.days.length}`}{isTemplate ? '' : ` · ${longDate(formData.days[activeDay].date)}`}</p>
                     <div className="flex gap-2">
                       {activeDay > 0 && (
                         <button type="button" onClick={copyFromPreviousDay} className="px-3 py-1 text-sm border border-gray-300 bg-white rounded-lg hover:bg-gray-100">Copy previous day</button>

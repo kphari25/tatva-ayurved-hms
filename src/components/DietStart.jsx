@@ -4,7 +4,7 @@ import { patientFullName, searchPatients, dietPlanDays } from '../lib/dietPlan';
 
 const shortDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
 const dayCount = (n) => `${n} day${n === 1 ? '' : 's'}`;
-const templateSummary = (t) => [t.diet_type || 'Regular', t.calories_target && `${t.calories_target} kcal`, dayCount(t.days?.length || 1)].filter(Boolean).join(' • ');
+const templateSummary = (t) => [t.diet_type || 'Regular', t.calories_target && `${t.calories_target} kcal`, t.weekly ? 'Weekly, Mon–Sun' : dayCount(t.days?.length || 1)].filter(Boolean).join(' • ');
 
 // The opening screen of Diet Plans: named templates on one side, admitted
 // in-patients on the other. Clicking a patient shows their plans and lets a
@@ -127,6 +127,9 @@ const DietStart = ({
 
                       <div>
                         <p className="text-sm font-medium text-gray-700 mb-2">Assign a template</p>
+                        {templates.some(t => t.weekly) && (
+                          <p className="text-xs text-gray-500 mb-2">Weekly templates start from {patient.admission_date ? 'this patient\'s check-in date' : 'today (no check-in date on record)'}, each day on its own weekday's menu.</p>
+                        )}
                         {templates.length === 0 ? (
                           <p className="text-sm text-gray-500">No templates yet.</p>
                         ) : (
