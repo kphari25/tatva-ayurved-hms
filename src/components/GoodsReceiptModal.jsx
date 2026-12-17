@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, CheckCircle, AlertTriangle } from 'lucide-react';
 import { collection, getDocs, addDoc, updateDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { stockWithFree } from '../lib/freeBottles';
 
 const GoodsReceiptModal = ({ po, onClose, onSave }) => {
   const [saving, setSaving] = useState(false);
@@ -13,6 +14,7 @@ const GoodsReceiptModal = ({ po, onClose, onSave }) => {
       ordered_qty: item.quantity,
       received_qty: item.quantity,
       damaged_qty: 0,
+      free_qty: 0, // bottles that came free: add stock, not cost (lib/freeBottles.js)
       batch_number: '',
       expiry_date: '',
       mrp: item.rate * 2, // Default MRP as 2x purchase price
@@ -95,6 +97,7 @@ const GoodsReceiptModal = ({ po, onClose, onSave }) => {
           medicine_name: item.medicine_name,
           hsn_code: item.hsn_code || '',
           quantity: item.received_qty,
+          free_quantity: item.free_qty || 0,
           batch_number: item.batch_number,
           expiry_date: item.expiry_date,
           rate: item.purchase_price,
@@ -222,18 +225,22 @@ ${allReceived ? '✅ All items received!' : '⚠️ Partially received - remaini
         return;
       }
 
+      // Free bottles add stock but not cost: what was paid is spread over every bottle,
+      // so stock value stays the same as without them.
+      const bought = stockWithFree({ stock_quantity: item.received_qty, free_quantity: item.free_qty, purchase_price: item.purchase_price });
+
       // Update inventory with batch tracking
       const currentStock = currentInventory.stock_quantity || 0;
-      const newStock = currentStock + item.received_qty;
+      const newStock = currentStock + bought.qty;
 
       // Add new batch
       const batches = currentInventory.batches || [];
       batches.push({
         batch_number: item.batch_number,
-        quantity: item.received_qty,
+        quantity: bought.qty,
         purchase_date: new Date().toISOString().split('T')[0],
         expiry_date: item.expiry_date,
-        purchase_price: item.purchase_price,
+        purchase_price: bought.unitCost,
         mrp: item.mrp,
         // Lets the inventory item's purchase history show which invoice/GRN
         // this batch came from, without a separate lookup into
@@ -250,13 +257,13 @@ ${allReceived ? '✅ All items received!' : '⚠️ Partially received - remaini
         totalValue += batch.quantity * batch.purchase_price;
         totalQty += batch.quantity;
       });
-      const weightedAvgPrice = totalQty > 0 ? totalValue / totalQty : item.purchase_price;
+      const weightedAvgPrice = totalQty > 0 ? totalValue / totalQty : bought.unitCost;
 
       // Update inventory document
       await updateDoc(doc(db, 'inventory', inventoryItemId), {
         stock_quantity: newStock,
         batches: batches,
-        purchase_price: Math.round(weightedAvgPrice),
+        purchase_price: Math.round(weightedAvgPrice * 10000) / 10000, // not whole rupees, or free bottles would change the stock value
         MRP: item.mrp,
         last_purchase_date: new Date().toISOString().split('T')[0],
         last_updated: new Date().toISOString()
@@ -373,6 +380,7 @@ ${allReceived ? '✅ All items received!' : '⚠️ Partially received - remaini
                     <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Ordered</th>
                     <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Received</th>
                     <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Damaged</th>
+                    <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Free Qty</th>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Batch #</th>
                     <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Expiry</th>
                     <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Purchase Price</th>
@@ -410,6 +418,16 @@ ${allReceived ? '✅ All items received!' : '⚠️ Partially received - remaini
                           onChange={(e) => handleItemChange(index, 'damaged_qty', parseInt(e.target.value) || 0)}
                           className="w-20 px-2 py-1 border rounded text-right"
                           min="0"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          value={item.free_qty}
+                          onChange={(e) => handleItemChange(index, 'free_qty', Math.max(0, parseInt(e.target.value) || 0))}
+                          className="w-20 px-2 py-1 border rounded text-right"
+                          min="0"
+                          title="Bottles that came free. Adds stock, not cost."
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -472,6 +490,11 @@ ${allReceived ? '✅ All items received!' : '⚠️ Partially received - remaini
                 <p className="text-2xl font-bold text-blue-600">
                   ₹{getTotalReceived().toLocaleString()}
                 </p>
+                {receivedItems.some(i => i.free_qty > 0) && (
+                  <p className="text-xs text-green-700 mt-1">
+                    + {receivedItems.reduce((sum, i) => sum + (i.free_qty || 0), 0)} free bottle(s) added to stock at no extra cost
+                  </p>
+                )}
               </div>
             </div>
           </div>

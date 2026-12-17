@@ -36,7 +36,8 @@ export const planRemoval = (bill, inventory) => {
   const missing = [];
 
   bill.items.forEach((line, lineIndex) => {
-    const qty = parseInt(line.stock_quantity);
+    // The batch holds the bottles paid for plus any that came free.
+    const qty = (parseInt(line.stock_quantity) || 0) + Math.max(0, parseInt(line.free_quantity) || 0);
     let found = null;
     for (const item of inventory) {
       const used = claimed.get(item._id);

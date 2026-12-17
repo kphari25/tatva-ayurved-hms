@@ -4,6 +4,7 @@ import { collection, addDoc, updateDoc, doc, getDocs } from 'firebase/firestore'
 import { db } from '../lib/firebase';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
 import ManualEntryGrid from './ManualEntryGrid';
+import { stockWithFree, validFree } from '../lib/freeBottles';
 
 // Passing `item` switches this into edit mode for that existing inventory
 // document — same form, but it updates the item's master fields (price, MRP,
@@ -81,6 +82,7 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
 
     // Stock Information
     stock_quantity: '',
+    free_quantity: '', // bottles that came free with the purchase (adds stock, not cost)
     reorder_level: '',
     unit_of_measurement: 'Nos',
     pack_size: '',
@@ -314,6 +316,10 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
       setError('Valid stock quantity is required');
       return false;
     }
+    if (!isEditMode && !validFree(formData.free_quantity)) {
+      setError('Free quantity must be a whole number (or left empty)');
+      return false;
+    }
     return true;
   };
 
@@ -328,6 +334,9 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
       setSaving(true);
       setError('');
 
+      // Free bottles add stock but not cost: the price paid is spread over every bottle,
+      // so stock value (quantity x purchase price) is the same as without them.
+      const bought = stockWithFree({ ...formData, free_quantity: isEditMode ? '' : formData.free_quantity });
       const medicineData = {
         // Basic Information
         item_name: formData.item_name.trim(),
@@ -337,7 +346,7 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
         hsn_code: formData.hsn_code || '',
         
         // Pricing
-        purchase_price: parseFloat(formData.purchase_price),
+        purchase_price: isEditMode ? parseFloat(formData.purchase_price) : bought.unitCost,
         MRP: parseFloat(formData.MRP),
         discount_percentage: parseFloat(formData.discount_percentage) || 0,
         gst_category: formData.gst_category || '',
@@ -347,7 +356,7 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
         margin: calculateSellingPrice(),
         
         // Stock Information
-        stock_quantity: parseInt(formData.stock_quantity),
+        stock_quantity: isEditMode ? parseInt(formData.stock_quantity) : bought.qty,
         reorder_level: parseInt(formData.reorder_level) || 10,
         unit_of_measurement: formData.unit_of_measurement,
         // Liquids measured in ml: bottle size enables partial-use tracking from
@@ -391,10 +400,10 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
       } else {
         medicineData.batches = formData.batch_number ? [{
           batch_number: formData.batch_number,
-          quantity: parseInt(formData.stock_quantity),
+          quantity: bought.qty,
           manufacturing_date: formData.manufacturing_date || null,
           expiry_date: formData.expiry_date || null,
-          purchase_price: parseFloat(formData.purchase_price),
+          purchase_price: bought.unitCost,
           mrp: parseFloat(formData.MRP)
         }] : [];
         medicineData.created_at = new Date().toISOString();
@@ -786,6 +795,27 @@ const AddMedicine = ({ item, onClose, onSuccess }) => {
                   required
                 />
               </div>
+
+              {!isEditMode && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Free Quantity
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.free_quantity}
+                    onChange={(e) => handleChange('free_quantity', e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    placeholder="0"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    {parseInt(formData.free_quantity) > 0
+                      ? `Stock will be ${stockWithFree(formData).qty} (${stockWithFree(formData).paid} paid + ${stockWithFree(formData).free} free). Total price stays the same.`
+                      : 'Bottles that came free with this purchase. Adds stock, not cost.'}
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">

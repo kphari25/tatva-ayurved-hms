@@ -8,6 +8,7 @@ import PurchaseRibbon from './PurchaseRibbon';
 import PurchaseBillViewer from './PurchaseBillViewer';
 import { emptyPurchaseHeader, supplyType } from '../lib/purchaseHeader';
 import { checkBillDeletion, deleteBill } from '../lib/purchaseBillDelete';
+import { stockWithFree, validFree } from '../lib/freeBottles';
 
 const today = () => new Date().toISOString().split('T')[0];
 // A counter, because timestamp + random could give two rows the same id.
@@ -16,7 +17,7 @@ const emptyRow = (entryDate = today()) => ({
   id: ++lastRowId,
   item_name: '', item_code: '', batch_number: '', manufacturer: '', hsn_code: '',
   purchase_price: '', MRP: '', discount_percentage: '', gst_category: '',
-  stock_quantity: '', pack_size: '', entry_date: entryDate, manufacturing_date: '', expiry_date: '', existing_id: '',
+  stock_quantity: '', pack_size: '', entry_date: entryDate, manufacturing_date: '', expiry_date: '', free_quantity: '', existing_id: '',
 });
 const isBlank = (r) => !r.item_name.trim() && !r.item_code.trim() && !r.purchase_price && !r.MRP && !r.stock_quantity;
 
@@ -240,11 +241,11 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
 
     const bad = new Set();
     filled.forEach(r => {
-      if (!r.item_name.trim() || !r.item_code.trim() || !(parseFloat(r.MRP) > 0) || r.purchase_price === '' || isNaN(parseFloat(r.purchase_price)) || r.stock_quantity === '' || isNaN(parseInt(r.stock_quantity))) bad.add(r.id);
+      if (!r.item_name.trim() || !r.item_code.trim() || !(parseFloat(r.MRP) > 0) || r.purchase_price === '' || isNaN(parseFloat(r.purchase_price)) || r.stock_quantity === '' || isNaN(parseInt(r.stock_quantity)) || !validFree(r.free_quantity)) bad.add(r.id);
     });
     setErrorIds(bad);
     if (bad.size > 0) {
-      setError(`${bad.size} highlighted row(s) are incomplete — Medicine Name, Item Code, Purchase Price, MRP and Stock Qty are required.`);
+      setError(`${bad.size} highlighted row(s) are incomplete — Medicine Name, Item Code, Purchase Price, MRP and Stock Qty are required, and Free Qty must be a whole number.`);
       return;
     }
 
@@ -304,7 +305,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
         const batches = [...(cur.batches || [])];
         let stock = Number(cur.stock_quantity) || 0;
         group.forEach(r => {
-          const qty = parseInt(r.stock_quantity);
+          const { qty, unitCost } = stockWithFree(r); // paid + free bottles, cost spread over all
           stock += qty;
           batches.push({
             batch_number: r.batch_number.trim(),
@@ -312,7 +313,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
             manufacturing_date: r.manufacturing_date || null,
             expiry_date: r.expiry_date || null,
             purchase_date: r.entry_date || today0,
-            purchase_price: parseFloat(r.purchase_price),
+            purchase_price: unitCost,
             mrp: parseFloat(r.MRP),
             ...purchaseInfo,
             ...billLink(r),
@@ -328,7 +329,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
           ...(!(Number(cur.pack_size) > 0) && rowPack > 0 ? { pack_size: rowPack, pack_unit: 'ml', open_balance: 0 } : {}),
           stock_quantity: stock,
           batches,
-          purchase_price: qtySum > 0 ? Math.round((value / qtySum) * 100) / 100 : parseFloat(last.purchase_price),
+          purchase_price: qtySum > 0 ? Math.round((value / qtySum) * 10000) / 10000 : stockWithFree(last).unitCost,
           MRP: parseFloat(last.MRP),
           last_purchase_date: last.entry_date || today0,
           last_updated: new Date().toISOString(),
@@ -342,7 +343,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
           const catRate = rateForGSTCategory(r.gst_category);
           const gst = catRate ?? 12;
           const { cgst, sgst } = splitGST(gst);
-          const qty = parseInt(r.stock_quantity);
+          const { qty, unitCost } = stockWithFree(r); // paid + free bottles, cost spread over all
           const purchaseDate = r.entry_date || today();
           wb.set(doc(collection(db, 'inventory')), {
             item_name: r.item_name.trim(),
@@ -350,7 +351,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
             category: '',
             manufacturer: r.manufacturer.trim(),
             hsn_code: r.hsn_code.trim(),
-            purchase_price: parseFloat(r.purchase_price),
+            purchase_price: unitCost,
             MRP: parseFloat(r.MRP),
             discount_percentage: parseFloat(r.discount_percentage) || 0,
             gst_category: r.gst_category || '',
@@ -375,7 +376,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
               manufacturing_date: r.manufacturing_date || null,
               expiry_date: r.expiry_date || null,
               purchase_date: purchaseDate,
-              purchase_price: parseFloat(r.purchase_price),
+              purchase_price: unitCost,
               mrp: parseFloat(r.MRP),
               ...purchaseInfo,
               ...billLink(r),
@@ -424,6 +425,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
   const filledCount = rows.filter(r => !isBlank(r)).length;
   // Running total of the entry: purchase price x stock qty, summed over every row.
   const grandTotal = rows.reduce((s, r) => s + (parseFloat(r.purchase_price) || 0) * (parseFloat(r.stock_quantity) || 0), 0);
+  const freeTotal = rows.reduce((s, r) => s + stockWithFree(r).free, 0); // free bottles add stock, not cost
   const cellCls = 'w-full px-2 py-1.5 text-sm border border-transparent focus:border-blue-500 focus:outline-none bg-transparent';
 
   return (
@@ -562,6 +564,7 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
 
         <div className="px-6 py-2 border-t border-gray-200 bg-gray-50 flex items-center justify-end gap-3">
           <span className="text-sm font-medium text-gray-600">Total (Purchase Price × Qty):</span>
+          {freeTotal > 0 && <span className="text-xs text-green-700 mr-auto">{freeTotal} free bottle{freeTotal === 1 ? '' : 's'} added to stock at no extra cost</span>}
           <span className="text-lg font-bold text-blue-700">₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
         <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
