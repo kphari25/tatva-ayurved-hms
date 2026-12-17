@@ -422,6 +422,8 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
   };
 
   const filledCount = rows.filter(r => !isBlank(r)).length;
+  // Running total of the entry: purchase price x stock qty, summed over every row.
+  const grandTotal = rows.reduce((s, r) => s + (parseFloat(r.purchase_price) || 0) * (parseFloat(r.stock_quantity) || 0), 0);
   const cellCls = 'w-full px-2 py-1.5 text-sm border border-transparent focus:border-blue-500 focus:outline-none bg-transparent';
 
   return (
@@ -558,6 +560,10 @@ const ManualEntryGrid = ({ mode = 'purchase', onClose, onSuccess, onSwitchToForm
           </ul>
         )}
 
+        <div className="px-6 py-2 border-t border-gray-200 bg-gray-50 flex items-center justify-end gap-3">
+          <span className="text-sm font-medium text-gray-600">Total (Purchase Price × Qty):</span>
+          <span className="text-lg font-bold text-blue-700">₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+        </div>
         <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
           <span className="text-sm text-gray-600">{filledCount} medicine{filledCount === 1 ? '' : 's'} entered · Blank rows are ignored · Green rows add stock to an existing item{lastAutosave ? ` · Draft autosaved ${lastAutosave.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ' · Autosaves every 2 minutes'}</span>
           <div className="flex gap-3">
