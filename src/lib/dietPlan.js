@@ -48,9 +48,30 @@ export const dietPlanDays = (plan) => (Array.isArray(plan.days) && plan.days.len
   ? plan.days
   : [{ ...emptyDay(plan.start_date || ''), ...Object.fromEntries(MEALS.map(([key]) => [key, plan[key] || ''])) }]);
 
-// The same days, re-dated from \`start\` and cut or extended to \`count\` days.
-export const resizeDays = (days, start, count) =>
-  Array.from({ length: count }, (_, i) => ({ ...(days[i] || emptyDay()), date: start ? addDays(start, i) : '' }));
+// A weekly template holds one menu for each weekday, Monday first. Applied from the
+// day a patient checks in, each date gets the menu of its own weekday: check in on a
+// Tuesday and Day 1 is Tuesday's menu, Day 2 Wednesday's, and so on.
+export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const weekdayIndex = (iso) => (toLocalDate(iso).getDay() + 6) % 7; // Monday = 0
+
+const menuOf = ({ date, number, ...menu }) => menu;
+export const sameMenus = (a, b) => a.length === b.length && a.every((d, i) => JSON.stringify(menuOf({ ...emptyDay(), ...d })) === JSON.stringify(menuOf({ ...emptyDay(), ...b[i] })));
+
+// `count` days from `start`, each with the menu of its weekday (week = 7 menus, Monday first).
+export const weeklyDays = (week, start, count) =>
+  Array.from({ length: count }, (_, i) => {
+    const date = addDays(start, i);
+    return { ...emptyDay(), ...menuOf(week[weekdayIndex(date)] || {}), date };
+  });
+
+// The same days, re-dated from \`start\` and cut or extended to \`count\` days. Days added past
+// the end come from `week` (a weekly template's menus) when given, else are blank.
+export const resizeDays = (days, start, count, week = null) =>
+  Array.from({ length: count }, (_, i) => {
+    const date = start ? addDays(start, i) : '';
+    const added = week && date ? weeklyDays(week, date, 1)[0] : emptyDay();
+    return { ...(days[i] || added), date };
+  });
 
 // Default diet plan template. It keeps only what carries from patient to patient —
 // diet type, calories, notes and each day's menu. Patient, dates, allergies and
@@ -59,19 +80,30 @@ export const templateFromForm = (form) => ({
   diet_type: form.diet_type || 'Regular',
   calories_target: form.calories_target || '',
   notes: form.notes || '',
+  // Weekly: exactly 7 menus, Monday to Sunday.
+  weekly: !!form.weekly,
   days: form.days.map(({ date, number, ...menu }) => menu),
 });
 
 // A plan form with the template's content filled in, re-dated from the form's start date.
-export const applyTemplate = (form, template) => {
+// A weekly template needs a start date to place its menus on: they are laid out from that
+// date by weekday, for `count` days (default a week), and kept as `weekly_menus` so a later
+// change of start date or length stays on the right weekdays. Without a start date (the
+// template editor) its 7 menus come back as they are, flagged `weekly`.
+export const applyTemplate = (form, template, { count } = {}) => {
   const menus = (template.days?.length ? template.days : [emptyDay()]).map(d => ({ ...emptyDay(), ...d }));
-  return {
+  const base = {
     ...form,
     diet_type: template.diet_type || form.diet_type,
     calories_target: template.calories_target || '',
     notes: template.notes || '',
-    days: resizeDays(menus, form.start_date, menus.length),
   };
+  if (template.weekly) {
+    const week = Array.from({ length: 7 }, (_, i) => menus[i] || emptyDay());
+    if (!form.start_date) return { ...base, weekly: true, weekly_menus: null, days: week.map(m => ({ ...m, date: '' })) };
+    return { ...base, weekly: false, weekly_menus: week, days: weeklyDays(week, form.start_date, count || (form.days.length > 1 ? form.days.length : 7)) };
+  }
+  return { ...base, weekly: false, weekly_menus: null, days: resizeDays(menus, form.start_date, menus.length) };
 };
 
 // Just days from..to (1-based, inclusive) of a plan, for sending or printing part
