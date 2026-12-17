@@ -62,6 +62,7 @@ const parseExcelDate = (value) => {
 const InventoryManagement = () => {
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(null); // cheap aggregate count, independent of what's loaded
+  const [totalPurchaseValue, setTotalPurchaseValue] = useState(null);
   const [lastDoc, setLastDoc] = useState(null); // pagination cursor (browse mode only)
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true); // first page / reset
@@ -128,6 +129,19 @@ const InventoryManagement = () => {
       setTotalCount(snap.data().count);
     } catch (error) {
       console.error('Error counting inventory:', error);
+    }
+    // Total purchase value of everything in stock (qty x purchase price), across
+    // the whole inventory — not just the pages loaded on screen.
+    try {
+      const all = await getDocs(collection(db, 'inventory'));
+      let total = 0;
+      all.docs.forEach(d => {
+        const x = d.data();
+        total += (Number(x.stock_quantity) || 0) * (Number(x.purchase_price ?? x.purchase_rate) || 0);
+      });
+      setTotalPurchaseValue(Math.round(total * 100) / 100);
+    } catch (error) {
+      console.error('Error totalling inventory value:', error);
     }
   };
 
@@ -775,6 +789,10 @@ const InventoryManagement = () => {
           <div>
             <span className="text-gray-600">Total Items:</span>
             <span className="ml-2 font-semibold text-gray-900">{totalCount ?? '…'}</span>
+          </div>
+          <div title="Stock quantity × purchase price, for all items in inventory">
+            <span className="text-gray-600">Total Purchase Price:</span>
+            <span className="ml-2 font-semibold text-purple-700">{totalPurchaseValue == null ? '…' : `₹${totalPurchaseValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</span>
           </div>
           <div>
             <span className="text-gray-600">{isSearchMode ? 'Matches' : 'Loaded'}:</span>
