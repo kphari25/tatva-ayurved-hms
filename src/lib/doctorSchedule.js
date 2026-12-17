@@ -26,7 +26,7 @@ export const DOCTOR_SCHEDULE_TEMPLATES = {
 // used (an unused slot shows "-"). Submit each in WhatsApp Manager (Utility), wording exact:
 //   doctor_daily_schedule_N:  "Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:"
 //   then a blank line, one line per slot {{4}} to {{N+3}}, a blank line, and "Have a good day."
-export const DAILY_LIST_SIZES = [2, 4, 6, 8, 12];
+export const DAILY_LIST_SIZES = [3, 6, 9, 12];
 export const dailyListTemplateBody = (size) => [
   'Good morning {{1}}, your schedule at Tatva Ayurved for {{2}} has {{3}}:',
   '',
