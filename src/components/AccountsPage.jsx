@@ -11,11 +11,13 @@ import { hasModuleAccess } from './UserManagement';
 import AccountsToday from './AccountsToday';
 import AccountsCollections from './AccountsCollections';
 import AccountsProfitLoss from './AccountsProfitLoss';
+import AccountsBalanceSheet from './AccountsBalanceSheet';
+import AccountsAssets from './AccountsAssets';
 import CashBankBook from './CashBankBook';
 
 const COLLECTIONS = [
   'invoices', 'medicine_sales', 'patient_advances', 'expenses', 'mess_expenses',
-  'cash_book_receipts', 'inventory', 'day_closes',
+  'cash_book_receipts', 'inventory', 'day_closes', 'fixed_assets', 'books_entries',
 ];
 
 const TABS = [
@@ -23,6 +25,8 @@ const TABS = [
   { id: 'collections', label: 'Collections' },
   { id: 'book', label: 'Cash & Bank', module: 'cash-bank-book' },
   { id: 'pnl', label: 'Profit & Loss', module: 'profit-loss' },
+  { id: 'balance', label: 'Balance Sheet', module: 'profit-loss' },
+  { id: 'assets', label: 'Assets & Loans', module: 'profit-loss' },
 ];
 
 const AccountsPage = () => {
@@ -70,6 +74,8 @@ const AccountsPage = () => {
           {tab === 'today' && <AccountsToday data={data} book={book} patientRows={patientRows} />}
           {tab === 'collections' && <AccountsCollections patientRows={patientRows} />}
           {tab === 'pnl' && <AccountsProfitLoss data={data} />}
+          {tab === 'balance' && <AccountsBalanceSheet data={data} book={book} />}
+          {tab === 'assets' && <AccountsAssets data={data} />}
         </>
       )}
     </div>

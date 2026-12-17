@@ -11,7 +11,7 @@ import { db } from '../lib/firebase';
 // runtime; this list has to be kept in sync by hand as new ones are added.
 const COLLECTIONS = [
   'appointments', 'cash_book_receipts', 'daily_progress', 'day_closes', 'diet_plans', 'diet_templates', 'discharge_summaries', 'discharges',
-  'expenses', 'goods_receipt_notes', 'hr_employees', 'hr_leaves', 'hr_payroll',
+  'books_entries', 'expenses', 'fixed_assets', 'goods_receipt_notes', 'hr_employees', 'hr_leaves', 'hr_payroll',
   'internal_use_bills', 'inventory', 'invoices', 'ip_case_sheets', 'leads', 'meal_assignments', 'meal_prices',
   'medicine_sales', 'medicine_templates', 'mess_expenses', 'op_case_sheets', 'op_visit_notes', 'packages',
   'patient_advances', 'patients', 'purchase_entries', 'purchase_orders', 'purchase_requests', 'sms_logs',
