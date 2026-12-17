@@ -32,8 +32,25 @@ service cloud.firestore {
     match /settings/{settingDoc} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
-        && (settingDoc != 'books_config'
-            || request.auth.token.role in ['system_admin', 'admin', 'Admin']);
+        && ((settingDoc != 'books_config' && settingDoc != 'accounts_books')
+            || (settingDoc == 'books_config' && request.auth.token.role in ['system_admin', 'admin', 'Admin'])
+            || (settingDoc == 'accounts_books' && request.auth.token.role in ['system_admin', 'admin', 'Admin', 'accountant']));
+    }
+
+    // Fixed assets and loan / deposit / capital entries behind the Balance Sheet.
+    // Only admin and the accountant can add or change them, enforced here, and
+    // nothing can be deleted (a wrong entry is cancelled with a reason instead).
+    match /fixed_assets/{asset} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.token.role in ['system_admin', 'admin', 'Admin', 'accountant'];
+      allow delete: if false;
+    }
+    match /books_entries/{entry} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.token.role in ['system_admin', 'admin', 'Admin', 'accountant'];
+      allow delete: if false;
     }
 
     match /{collection}/{document=**} {
@@ -42,6 +59,8 @@ service cloud.firestore {
         && collection != 'appointment_delete_log'
         && collection != 'payment_audit_log'
         && collection != 'payment_references'
+        && collection != 'fixed_assets'
+        && collection != 'books_entries'
         && collection != 'settings';
     }
 
