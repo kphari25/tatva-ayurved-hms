@@ -47,6 +47,15 @@ const fileToBase64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
+// Free bottles add stock but not cost: what was paid is spread over every bottle, so
+// stock value (quantity x purchase price) is the same as without them (see lib/freeBottles.js).
+const withFree = (it) => {
+  const free = Math.max(0, Number(it.free_qty) || 0);
+  const qty = (Number(it.quantity) || 0) + free;
+  const unitCost = free > 0 && qty > 0 ? Math.round(((it.purchase_price || 0) * (Number(it.quantity) || 0) / qty) * 10000) / 10000 : it.purchase_price;
+  return { qty, unitCost, free };
+};
+
 const computeItemAmount = (it) => (it.quantity || 0) * (it.purchase_price || 0) - (it.discount_amount || 0);
 const computeItemTotal = (it) => {
   const amount = computeItemAmount(it);
@@ -141,6 +150,7 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
           inventory_id: match ? match.id : '',
           new_item_name: match ? '' : (it.description || ''),
           quantity: Number(it.quantity) || 0,
+          free_qty: 0,
           purchase_price: purchasePrice,
           mrp: purchasePrice * 2,
           batch_number: it.batch_number || '',
@@ -168,12 +178,13 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
 
   const updateOrCreateInventory = async (it, purchaseRef) => {
     const today = new Date().toISOString().split('T')[0];
+    const { qty: stockQty, unitCost } = withFree(it);
     const batchEntry = {
       batch_number: it.batch_number,
-      quantity: it.quantity,
+      quantity: stockQty,
       purchase_date: today,
       expiry_date: it.expiry_date,
-      purchase_price: it.purchase_price,
+      purchase_price: unitCost,
       mrp: it.mrp,
       // Lets the inventory item's purchase history show which invoice/GRN
       // this batch came from, without a separate lookup into
@@ -189,12 +200,12 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
       const batches = [...(invItem?.batches || []), batchEntry];
       let totalValue = 0, totalQty = 0;
       batches.forEach(b => { totalValue += b.quantity * b.purchase_price; totalQty += b.quantity; });
-      const weightedAvgPrice = totalQty > 0 ? totalValue / totalQty : it.purchase_price;
+      const weightedAvgPrice = totalQty > 0 ? totalValue / totalQty : unitCost;
 
       await updateDoc(doc(db, 'inventory', it.inventory_id), {
-        stock_quantity: currentStock + it.quantity,
+        stock_quantity: currentStock + stockQty,
         batches,
-        purchase_price: Math.round(weightedAvgPrice),
+        purchase_price: Math.round(weightedAvgPrice * 10000) / 10000, // not whole rupees, or free bottles would change the stock value
         MRP: it.mrp,
         last_purchase_date: today,
         last_updated: new Date().toISOString(),
@@ -203,9 +214,9 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
       await addDoc(collection(db, 'inventory'), {
         item_name: it.new_item_name.trim(),
         category: 'Uncategorized',
-        stock_quantity: it.quantity,
+        stock_quantity: stockQty,
         batches: [batchEntry],
-        purchase_price: it.purchase_price,
+        purchase_price: unitCost,
         MRP: it.mrp,
         created_at: new Date().toISOString(),
         last_purchase_date: today,
@@ -255,6 +266,7 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
           hsn_code: it.hsn_code || '',
           ordered_qty: it.quantity,
           received_qty: it.quantity,
+          free_qty: Math.max(0, Number(it.free_qty) || 0),
           damaged_qty: 0,
           batch_number: it.batch_number,
           expiry_date: it.expiry_date,
@@ -300,6 +312,7 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
           medicine_name: it.medicine_name,
           hsn_code: it.hsn_code || '',
           quantity: it.received_qty,
+          free_quantity: it.free_qty || 0,
           batch_number: it.batch_number,
           expiry_date: it.expiry_date,
           rate: it.purchase_price,
@@ -474,6 +487,7 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Matched Inventory Item</th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">HSN Code</th>
                         <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Qty</th>
+                        <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Free Qty</th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Batch #</th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Expiry</th>
                         <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Purchase Price</th>
@@ -534,6 +548,16 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
                           </td>
                           <td className="px-3 py-2">
                             <input
+                              type="number"
+                              value={it.free_qty}
+                              onChange={(e) => handleItemChange(idx, 'free_qty', Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-20 px-2 py-1 border rounded text-right"
+                              min="0"
+                              title="Bottles that came free. Adds stock, not cost."
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <input
                               type="text"
                               value={it.batch_number}
                               onChange={(e) => handleItemChange(idx, 'batch_number', e.target.value)}
@@ -584,7 +608,7 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
                         </tr>
                       ))}
                       {items.length === 0 && (
-                        <tr><td colSpan={10} className="px-3 py-6 text-center text-gray-400">No line items — AI could not find any on this invoice.</td></tr>
+                        <tr><td colSpan={11} className="px-3 py-6 text-center text-gray-400">No line items — AI could not find any on this invoice.</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -595,7 +619,10 @@ const ImportInvoiceModal = ({ onClose, onSave }) => {
               </div>
 
               <div className="mb-6 p-4 bg-purple-50 rounded-lg flex items-center justify-between">
-                <p className="text-sm text-gray-600">Grand Total ({items.filter(it => it.quantity > 0).length} items)</p>
+                <p className="text-sm text-gray-600">
+                  Grand Total ({items.filter(it => it.quantity > 0).length} items)
+                  {items.some(it => it.free_qty > 0) && <span className="block text-xs text-green-700">+ {items.reduce((sum, it) => sum + (it.free_qty || 0), 0)} free bottle(s) added to stock at no extra cost</span>}
+                </p>
                 <p className="text-2xl font-bold text-purple-700">₹{grandTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
               </div>
 

@@ -15,4 +15,7 @@ export const COLUMNS = [
   { key: 'entry_date', label: 'Entry Date', type: 'date', width: 'min-w-[140px]' },
   { key: 'manufacturing_date', label: 'Mfg Date', type: 'date', width: 'min-w-[140px]' },
   { key: 'expiry_date', label: 'Expiry Date', type: 'date', width: 'min-w-[140px]' },
+  // Last, so pasting rows copied from Excel keeps working. Extra bottles that came
+  // free: they add to stock but not to the total price (see lib/freeBottles.js).
+  { key: 'free_quantity', label: 'Free Qty', type: 'number', width: 'min-w-[90px]' },
 ];
