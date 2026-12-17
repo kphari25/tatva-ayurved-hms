@@ -1,8 +1,8 @@
 // Money patients pay before there is an invoice. It is used up by later
 // invoices (Generate Invoice offers it) or refunded.
-import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Printer, X } from 'lucide-react';
+import { collection, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { formatDateOnly } from '../lib/formatDate';
 import { advanceBalance, formatRupees, isCancelled, verificationOf, VERIFICATION_LABELS } from '../lib/payments';
@@ -10,6 +10,8 @@ import PaymentsDialog from './PaymentsDialog';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
 import { addAdvance, cancelAdvance, refundAdvance } from '../lib/billing';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
+import { buildAdvanceReceiptHTML, advanceReceiptNumber } from '../lib/advanceReceiptPrint';
+import { previewIframeStyle } from '../lib/printPreviewSize';
 
 const total = (list) => (list || []).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
 
@@ -23,6 +25,8 @@ const AdvancesTab = ({ patients }) => {
   const [refunding, setRefunding] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [receipt, setReceipt] = useState(null); // the advance whose receipt is shown for printing
+  const receiptRef = useRef(null);
 
   useEffect(() => onSnapshot(
     collection(db, 'patient_advances'),
@@ -87,6 +91,7 @@ const AdvancesTab = ({ patients }) => {
                 <td className="py-2 pr-3 text-right font-semibold">{formatRupees(advanceBalance(a))}</td>
                 <td className="py-2">
                   <div className="flex justify-end gap-2">
+                    {!isCancelled(a) && <button onClick={() => setReceipt(a)} className="inline-flex items-center gap-1 px-3 py-1 border border-teal-600 text-teal-700 rounded hover:bg-teal-50" title="Print the receipt for this advance"><Printer className="w-3.5 h-3.5" />Receipt</button>}
                     {!isCancelled(a) && <button onClick={() => setViewing(a)} className="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50">Payment</button>}
                     {canManage && advanceBalance(a) > 0 && <button onClick={() => setRefunding(a)} className="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50">Refund</button>}
                     {canManage && !isCancelled(a) && !a.applications?.length && !a.refunds?.length && (
@@ -127,9 +132,38 @@ const AdvancesTab = ({ patients }) => {
           title={`Advance from ${patient.first_name} ${patient.last_name || ''}`}
           submitLabel="Receive advance"
           askReference
-          onSave={(payment) => addAdvance({ patient, ...payment })}
+          onSave={async (payment) => {
+            const ref = await addAdvance({ patient, ...payment });
+            // The advance is saved; open its receipt for printing. A failure here must not
+            // look like the advance failed, so it is only logged.
+            try {
+              const snap = await getDoc(ref);
+              if (snap.exists()) setReceipt({ ...snap.data(), id: snap.id });
+            } catch (e) { console.error('Could not open the advance receipt:', e); }
+          }}
           onClose={() => setPatient(null)}
         />
+      )}
+      {receipt && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col">
+            <div className="bg-teal-600 text-white px-6 py-4 flex items-center justify-between rounded-t-xl">
+              <h2 className="text-xl font-bold">Advance receipt {advanceReceiptNumber(receipt)}</h2>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { receiptRef.current?.contentWindow?.focus(); receiptRef.current?.contentWindow?.print(); }}
+                  className="flex items-center gap-2 px-4 py-2 bg-white text-teal-700 rounded-lg text-sm font-medium"
+                >
+                  <Printer className="w-4 h-4" /> Print
+                </button>
+                <button onClick={() => setReceipt(null)} aria-label="Close" className="p-2 rounded hover:bg-teal-700"><X className="w-5 h-5" /></button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-gray-200 p-6 flex justify-center">
+              <iframe ref={receiptRef} title="Advance receipt" srcDoc={buildAdvanceReceiptHTML(receipt)} className="bg-white shadow-lg" style={previewIframeStyle('A5', 'portrait')} />
+            </div>
+          </div>
+        </div>
       )}
       {refunding && (
         <PayDialog
