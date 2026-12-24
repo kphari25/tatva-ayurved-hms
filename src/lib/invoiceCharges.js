@@ -45,3 +45,47 @@ export const buildChargeLines = (d) => {
     ...(d.additional_charges || []).map(c => line(c.label || 'Additional Charge', num(c.amount))),
   ].filter(l => l.amount > 0);
 };
+
+// The charges that fall on one date, for a patient who asks for a bill for that
+// day. `d` is the same shape buildChargeLines takes. Only charges that belong to
+// a date are here: treatments logged on it, that day's laundry and, for an
+// in-patient staying that night, one day of room rent, fees and diet. One-off
+// charges (registration, consultation, lab, additional, discount) are left to
+// the invoice.
+export const buildDayLines = (d, date) => {
+  const lines = [];
+  const add = (label, rate, qty = 1) => {
+    if (rate > 0) lines.push({ label, days: qty, rate, amount: Math.round(rate * qty * 100) / 100 });
+  };
+
+  // Stay days are counted as on the invoice: the discharge day is not charged,
+  // except when the patient leaves the day they came.
+  const staying = d.invoice_type === 'IP' && !!d.admission_date && date >= d.admission_date
+    && (!d.discharge_date || date < d.discharge_date || date === d.admission_date);
+  const stayDays = num(d.days);
+  const perDay = (total) => (stayDays > 0 ? Math.round((num(total) / stayDays) * 100) / 100 : 0);
+  const diet = dietDays(d);
+
+  if (staying) {
+    add(d.room_type ? `Room Rent (${d.room_type})` : 'Room Rent', num(d.room_rent));
+    add("Doctor's Fees", perDay(d.doctor_fees));
+    add('Nursing Fees', perDay(d.nursing_fees));
+  }
+
+  const treatments = {};
+  (d.treatment_items || []).filter(t => t.date === date).forEach(t => {
+    const key = `${t.name}__${num(t.price)}`;
+    treatments[key] = treatments[key] || { name: t.name, rate: num(t.price), qty: 0 };
+    treatments[key].qty += 1;
+  });
+  Object.values(treatments).forEach(t => add(t.name, t.rate, t.qty));
+
+  if (staying) {
+    if (diet.patient > 0) add('Patient Diet', num(d.patient_mess_per_day));
+    if (diet.bystander > 0) add('Bystander Diet', num(d.bystander_mess_per_day));
+  }
+  if (d.invoice_type === 'IP') {
+    add('Laundry Charges', sum((d.laundry_items || []).filter(r => r.date === date), 'amount'));
+  }
+  return lines;
+};

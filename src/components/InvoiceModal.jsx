@@ -17,7 +17,7 @@ import { ROOMS, ROOM_TYPES, ROOM_RATES, getRoomRate } from '../lib/rooms';
 import { addDaysToDateString, formatDateOnly, todayLocalDateStr } from '../lib/formatDate';
 import { buildInvoicePrintHTML } from '../lib/invoicePrint';
 import { previewIframeStyle } from '../lib/printPreviewSize';
-import { buildChargeLines } from '../lib/invoiceCharges';
+import { buildChargeLines, buildDayLines } from '../lib/invoiceCharges';
 
 const DOCTOR_FEE_PER_DAY = 200;
 const NURSING_FEE_PER_DAY = 150;
@@ -153,6 +153,7 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   const advances = paidAhead.filter(a => advanceBalance(a) > 0);
   const [receiving, setReceiving] = useState(''); // '' | 'registration' | 'advance'
   const [receipt, setReceipt] = useState(null);
+  const [dayBillDate, setDayBillDate] = useState(todayLocalDateStr());
   const [useAdvance, setUseAdvance] = useState(true);
   useEffect(() => {
     const patientId = patient?.firebaseId || patient?.id;
@@ -324,6 +325,15 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     bystander_mess_per_day: calcMessTotal(formData.bystander_meals),
     laundry_charges: calcLaundryTotal(),
   });
+
+  const dayLines = buildDayLines({
+    ...formData,
+    invoice_type: invoiceType,
+    treatment_items: priceListItems,
+    patient_mess_per_day: calcMessTotal(formData.patient_meals),
+    bystander_mess_per_day: calcMessTotal(formData.bystander_meals),
+  }, dayBillDate);
+  const dayTotal = dayLines.reduce((sum, l) => sum + l.amount, 0);
 
   // Gross = every line item including registration fee
   const calculateGross = () => chargeLines.reduce((sum, l) => sum + l.amount, 0);
@@ -570,6 +580,27 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
     // dismissed, matching MedicineSaleModal's Save & Print.
     setCloseOnPreviewDismiss(!!invoiceData);
     setPrintPreviewData(data);
+  };
+
+  // Print-only: no number, no payment, nothing saved, so it cannot be counted
+  // twice against the invoice.
+  const handlePrintDayBill = () => {
+    setCloseOnPreviewDismiss(false);
+    setPrintPreviewData({
+      day_bill: true,
+      charge_layout: 'summary',
+      day_lines: dayLines,
+      patient_name: `${patient.first_name} ${patient.last_name}`,
+      patient_number: patient.patient_number,
+      mrd_number: patient.mrd_number || '',
+      ip_number: patient.ip_number || '',
+      patient_phone: patient.phone,
+      patient_address: patient.address,
+      invoice_type: invoiceType,
+      invoice_date: dayBillDate,
+      gross_total: dayTotal,
+      total_amount: dayTotal,
+    });
   };
 
   const handlePrintFromPreview = () => {
@@ -1270,6 +1301,29 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                 </>
               )}
             </div>
+          </div>
+
+          {/* A bill for one date, when the patient asks for it */}
+          <div className="flex flex-wrap items-center gap-3 mb-6 border border-gray-200 bg-gray-50 rounded-xl p-4">
+            <label className="text-sm font-semibold text-gray-800" htmlFor="day-bill-date">Bill for one day</label>
+            <input
+              id="day-bill-date"
+              type="date"
+              value={dayBillDate}
+              onChange={(e) => setDayBillDate(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+            />
+            <span className="text-sm text-gray-600 mr-auto">
+              {dayLines.length ? `${dayLines.length} charge${dayLines.length > 1 ? 's' : ''}, ${formatRupees(dayTotal)}` : 'No charges recorded for this date'}
+            </span>
+            <button
+              type="button"
+              onClick={handlePrintDayBill}
+              disabled={!dayBillDate || dayLines.length === 0}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2 text-sm disabled:opacity-50"
+            >
+              <Printer className="w-4 h-4" /> Print day bill
+            </button>
           </div>
 
           {/* Action Buttons */}

@@ -130,7 +130,7 @@ const buildMedicineRows = (data) => {
 // Current layout: one line per charge with its days and amount, no medicines or
 // GST. Invoices saved before it keep the older layout below, since their totals
 // include medicines and GST.
-const buildSummaryRows = (data) => buildChargeLines(data).map(l => `
+const buildSummaryRows = (data) => (data.day_lines || buildChargeLines(data)).map(l => `
   <tr>
     <td>${esc(l.label)}${l.alreadyPaid ? ' <span style="font-size:0.85em;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
     <td>${l.days ?? '-'}</td>
@@ -164,7 +164,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
   return `<!DOCTYPE html>
 <html>
 <head>
-  <title>Invoice - ${esc(data.invoice_number || data.patient_name || data.mrd_number || data.patient_number)}</title>
+  <title>${data.day_bill ? 'Day Bill' : 'Invoice'} - ${esc(data.invoice_number || data.patient_name || data.mrd_number || data.patient_number)}</title>
   <style>
     * { box-sizing: border-box; }
     body { font-family: Arial, sans-serif; margin: 0; padding: 5.5% 6%; }
@@ -227,7 +227,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
   `}
 
   <div style="text-align: center; margin-bottom: 1em;">
-    <span class="badge">${data.invoice_type === 'OP' ? 'OUT PATIENT (O/P)' : 'IN PATIENT (I/P)'}</span>
+    <span class="badge">${data.invoice_type === 'OP' ? 'OUT PATIENT (O/P)' : 'IN PATIENT (I/P)'}${data.day_bill ? ' - DAY BILL' : ''}</span>
   </div>
 
   <div class="spacer"></div>
@@ -241,14 +241,14 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
       <p><strong>Address:</strong> ${esc(data.patient_address || 'N/A')}</p>
     </div>
     <div class="info-box" style="text-align: right;">
-      <h3>Invoice Details:</h3>
+      <h3>${data.day_bill ? 'Bill' : 'Invoice'} Details:</h3>
       ${data.invoice_number ? `<p><strong>Invoice No:</strong> ${esc(data.invoice_number)}${data.is_draft ? ' <span style="color:#b91c1c;font-weight:bold;">(DRAFT)</span>' : ''}${data.cancelled_at ? ' <span style="color:#b91c1c;font-weight:bold;">(CANCELLED)</span>' : ''}</p>` : ''}
-      <p><strong>Date:</strong> ${formatDateOnly(data.invoice_date)}</p>
+      <p><strong>${data.day_bill ? 'Charges for' : 'Date'}:</strong> ${formatDateOnly(data.invoice_date)}</p>
       <p><strong>Invoice Type:</strong> ${esc(data.invoice_type)}</p>
       ${data.invoice_type === 'IP' && data.admission_date ? `<p><strong>Admission Date:</strong> ${formatDateOnly(data.admission_date)}</p>` : ''}
       ${data.invoice_type === 'IP' && data.discharge_date ? `<p><strong>Discharge Date:</strong> ${formatDateOnly(data.discharge_date)}</p>` : ''}
       ${data.charge_layout === 'summary' && data.invoice_type === 'IP' && data.days > 0 ? `<p><strong>Total Days:</strong> ${esc(data.days)}</p>` : ''}
-      <p><strong>Payment Mode:</strong> ${esc(data.payment_mode)}</p>
+      ${data.day_bill ? '' : `<p><strong>Payment Mode:</strong> ${esc(data.payment_mode)}</p>`}
     </div>
   </div>
 
@@ -258,8 +258,8 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     <thead>
       <tr>
         <th>Description</th>
-        <th>${data.charge_layout === 'summary' ? 'No. of Days' : 'Quantity/Days'}</th>
-        <th>${data.charge_layout === 'summary' ? 'Rate/Day (₹)' : 'Rate (₹)'}</th>
+        <th>${data.day_bill ? 'Quantity' : data.charge_layout === 'summary' ? 'No. of Days' : 'Quantity/Days'}</th>
+        <th>${data.charge_layout === 'summary' && !data.day_bill ? 'Rate/Day (₹)' : 'Rate (₹)'}</th>
         <th>Amount (₹)</th>
       </tr>
     </thead>
@@ -396,7 +396,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
         </tr>
       ` : ''}
       <tr class="grand-total">
-        <td>${Array.isArray(data.payments) ? 'TOTAL' : 'BALANCE DUE'}:</td>
+        <td>${data.day_bill ? 'TOTAL FOR THE DAY' : Array.isArray(data.payments) ? 'TOTAL' : 'BALANCE DUE'}:</td>
         <td style="text-align: right;">₹${data.total_amount.toFixed(2)}</td>
       </tr>
       ${Array.isArray(data.payments) ? `
@@ -413,6 +413,8 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
   </div>
   <div style="clear: both;"></div>
   </div>
+
+  ${data.day_bill ? '<p>Charges for this day only. This is not the final invoice.</p>' : ''}
 
   ${data.notes ? `
     <div style="margin-top: 1.5em;">
