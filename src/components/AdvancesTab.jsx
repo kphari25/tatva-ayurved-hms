@@ -1,6 +1,6 @@
 // Money patients pay before there is an invoice. It is used up by later
 // invoices (Generate Invoice offers it) or refunded.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Printer, X } from 'lucide-react';
 import { collection, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -10,8 +10,7 @@ import PaymentsDialog from './PaymentsDialog';
 import { canCancelRecords, getCurrentUser } from '../lib/expenses';
 import { addAdvance, cancelAdvance, refundAdvance } from '../lib/billing';
 import { PayDialog, CancelDialog } from './MoneyDialogs';
-import { buildAdvanceReceiptHTML, advanceReceiptNumber } from '../lib/advanceReceiptPrint';
-import { previewIframeStyle } from '../lib/printPreviewSize';
+import AdvanceReceiptModal from './AdvanceReceiptModal';
 
 const total = (list) => (list || []).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
 
@@ -26,7 +25,6 @@ const AdvancesTab = ({ patients }) => {
   const [cancelling, setCancelling] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [receipt, setReceipt] = useState(null); // the advance whose receipt is shown for printing
-  const receiptRef = useRef(null);
 
   useEffect(() => onSnapshot(
     collection(db, 'patient_advances'),
@@ -77,6 +75,7 @@ const AdvancesTab = ({ patients }) => {
                 <td className="py-2 pr-3">
                   {a.patient_name} <span className="text-gray-400">{a.mrd_number}</span>
                   {a.note && <div className="text-xs text-gray-500">{a.note}</div>}
+                  {a.purpose === 'registration' && !a.note && <div className="text-xs text-gray-500">Registration fee</div>}
                   {isCancelled(a) && <div className="text-xs">Cancelled: {a.cancel_reason} ({a.cancelled_by})</div>}
                 </td>
                 <td className="py-2 pr-3">
@@ -144,27 +143,7 @@ const AdvancesTab = ({ patients }) => {
           onClose={() => setPatient(null)}
         />
       )}
-      {receipt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col">
-            <div className="bg-teal-600 text-white px-6 py-4 flex items-center justify-between rounded-t-xl">
-              <h2 className="text-xl font-bold">Advance receipt {advanceReceiptNumber(receipt)}</h2>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => { receiptRef.current?.contentWindow?.focus(); receiptRef.current?.contentWindow?.print(); }}
-                  className="flex items-center gap-2 px-4 py-2 bg-white text-teal-700 rounded-lg text-sm font-medium"
-                >
-                  <Printer className="w-4 h-4" /> Print
-                </button>
-                <button onClick={() => setReceipt(null)} aria-label="Close" className="p-2 rounded hover:bg-teal-700"><X className="w-5 h-5" /></button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-auto bg-gray-200 p-6 flex justify-center">
-              <iframe ref={receiptRef} title="Advance receipt" srcDoc={buildAdvanceReceiptHTML(receipt)} className="bg-white shadow-lg" style={previewIframeStyle('A5', 'portrait')} />
-            </div>
-          </div>
-        </div>
-      )}
+      {receipt && <AdvanceReceiptModal advance={receipt} onClose={() => setReceipt(null)} />}
       {refunding && (
         <PayDialog
           title={`Refund to ${refunding.patient_name}`}

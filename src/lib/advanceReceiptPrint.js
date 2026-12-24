@@ -41,10 +41,11 @@ export const buildAdvanceReceiptHTML = (advance) => {
   const cancelled = isCancelled(advance);
   const line = (label, value) => (value ? `<tr><td class="k">${label}</td><td>${esc(value)}</td></tr>` : '');
   const mode = advance.mode && advance.mode !== ADVANCE_MODE ? advance.mode : '';
+  const registration = advance.purpose === 'registration';
   return `<!DOCTYPE html>
 <html>
 <head>
-  <title>Advance Receipt - ${esc(number)}</title>
+  <title>${registration ? 'Registration Fee' : 'Advance'} Receipt - ${esc(number)}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     @page { size: A5; margin: 10mm 8mm; }
@@ -79,7 +80,7 @@ export const buildAdvanceReceiptHTML = (advance) => {
     <h1>${HOSPITAL.name}</h1>
     <div class="tagline">${HOSPITAL.tagline}</div>
   </div>
-  <div style="text-align:center"><span class="badge">ADVANCE RECEIPT</span></div>
+  <div style="text-align:center"><span class="badge">${registration ? 'REGISTRATION FEE RECEIPT' : 'ADVANCE RECEIPT'}</span></div>
 
   <div class="top">
     <div><b>Receipt No:</b> ${esc(number)}</div>
@@ -95,11 +96,13 @@ export const buildAdvanceReceiptHTML = (advance) => {
   </table>
 
   <div class="amount">
-    <span class="label">Advance received</span>
+    <span class="label">${registration ? 'Registration fee received' : 'Advance received'}</span>
     <span class="value">₹${money(advance.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
   </div>
   <p class="words">${esc(rupeesInWords(advance.amount))}</p>
-  <p class="note">This amount is held as an advance and will be adjusted against your invoice, or refunded if unused.</p>
+  <p class="note">${registration
+    ? 'This amount will be adjusted against the registration fee on your invoice.'
+    : 'This amount is held as an advance and will be adjusted against your invoice, or refunded if unused.'}</p>
 
   <div class="sig">
     <div class="sig-line"></div>
