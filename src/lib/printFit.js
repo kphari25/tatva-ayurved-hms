@@ -36,3 +36,24 @@ export const fitToPageScript = ({ printableMm, measureWidthMm, printPadPx = 0, m
   if (document.readyState === 'complete') fit(); else window.addEventListener('load', fit);
 })();
 </script>`;
+
+// The same idea for a layout sized entirely relative to its own width (the
+// invoice): `.sheet` is a size container and everything inside is in cqw/em,
+// so it looks the same on any paper the browser lays it out on. `zoom` can't
+// shrink such a layout (cqw would just grow to match), but narrowing the sheet
+// does: height follows width. `ratio` is the printable page's height / width.
+export const fitSheetScript = ({ ratio, minScale = 0.7 }) => `<script>
+(function () {
+  function fit() {
+    var sheet = document.querySelector('.sheet');
+    var inner = document.querySelector('.sheet-inner');
+    if (!sheet || !inner) return;
+    sheet.style.removeProperty('--fit');
+    inner.style.minHeight = '0';          // natural content height, not stretched
+    var scale = sheet.offsetWidth * ${ratio} / inner.offsetHeight;
+    inner.style.minHeight = '';
+    if (scale < 1 && scale >= ${minScale}) sheet.style.setProperty('--fit', scale.toFixed(4));
+  }
+  if (document.readyState === 'complete') fit(); else window.addEventListener('load', fit);
+})();
+</script>`;
