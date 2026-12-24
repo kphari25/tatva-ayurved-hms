@@ -1,5 +1,5 @@
 import { formatDateOnly } from './formatDate';
-import { fitToPageCss, fitToPageScript } from './printFit';
+import { fitSheetScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
 import { buildChargeLines, dietDays } from './invoiceCharges';
 import { billPaid } from './payments';
@@ -119,7 +119,7 @@ const buildMedicineRows = (data) => {
   });
   return Object.values(groups).map(g => `
     <tr>
-      <td>${esc(g.name)}${g.batch ? ` <span style="font-size:11px;color:#888;">(Batch ${esc(g.batch)})</span>` : ''}${g.gst_percentage != null ? ` <span style="font-size:11px;color:#888;">(GST ${esc(g.gst_percentage)}%)</span>` : ''}</td>
+      <td>${esc(g.name)}${g.batch ? ` <span style="font-size:0.8em;color:#888;">(Batch ${esc(g.batch)})</span>` : ''}${g.gst_percentage != null ? ` <span style="font-size:0.8em;color:#888;">(GST ${esc(g.gst_percentage)}%)</span>` : ''}</td>
       <td>${g.qty}</td>
       <td>₹${g.rate.toFixed(2)}</td>
       <td>₹${(g.qty * g.rate).toFixed(2)}</td>
@@ -132,7 +132,7 @@ const buildMedicineRows = (data) => {
 // include medicines and GST.
 const buildSummaryRows = (data) => buildChargeLines(data).map(l => `
   <tr>
-    <td>${esc(l.label)}${l.alreadyPaid ? ' <span style="font-size:12px;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
+    <td>${esc(l.label)}${l.alreadyPaid ? ' <span style="font-size:0.85em;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
     <td>${l.days ?? '-'}</td>
     <td>${l.rate !== null ? `₹${l.rate.toFixed(2)}` : '-'}</td>
     <td>₹${l.amount.toFixed(2)}</td>
@@ -145,68 +145,75 @@ const buildSummaryRows = (data) => buildChargeLines(data).map(l => `
 export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'portrait', letterhead = false) => {
   const pageMargin = pageMarginFor(pageSize);
   const pageSizeRule = orientation === 'landscape' ? `${pageSize} landscape` : pageSize;
-  // Printable height of page 1 in mm (paper minus the @page top/bottom
-  // margins; a letterhead's first page has a 45mm top margin). The sticky-
-  // footer body is sized to exactly this instead of 100vh, whose value in
-  // print differs between browsers — if it comes out even slightly taller
-  // than the printable area, a one-page invoice's footer spills onto page 2.
+  // Everything on the page is sized relative to the printed width (cqw on
+  // .sheet, em below that), not in px. A4 and A5 have the same shape, so the
+  // invoice fills either one the same way — including when the print dialog's
+  // paper size differs from the one picked in the app.
+  // `ratio` is page 1's printable height / width (a letterhead's first page has
+  // a 45mm top margin); the sheet is at least that tall, so the footer sits at
+  // the bottom of a short invoice.
   const paperMm = pageSize === 'A5' ? { w: 148, h: 210 } : { w: 210, h: 297 };
   const paperH = orientation === 'landscape' ? paperMm.w : paperMm.h;
   const paperW = orientation === 'landscape' ? paperMm.h : paperMm.w;
   const marginVmm = parseFloat(pageMargin.v);
   const firstTopMm = letterhead ? 45 : marginVmm;
   const printableH = paperH - firstTopMm - marginVmm - 4; // 4mm safety so it can never tip over
+  const ratio = +(printableH / (paperW - 2 * parseFloat(pageMargin.h))).toFixed(4);
+  // Base font size as a share of the width; landscape is much shorter.
+  const baseFont = orientation === 'landscape' ? 1.75 : 2.45;
   return `<!DOCTYPE html>
 <html>
 <head>
   <title>Invoice - ${esc(data.invoice_number || data.patient_name || data.mrd_number || data.patient_number)}</title>
   <style>
     * { box-sizing: border-box; }
-    @media print { html { height: auto; } }
-    /* Sticky footer: body is a full-page-tall flex column, .page-content
-       (flex:1) soaks up whatever's left so .print-footer always lands at
-       the very bottom for a short invoice, but for a long one that already
-       fills (or overflows) the page, .page-content simply can't grow any
-       further and the footer follows right after it — no fixed positioning,
-       no guessed reserved padding, so it never clips or overlaps either way. */
-    body { font-family: Arial, sans-serif; padding: 10px 20px; font-size: 14px; min-height: ${paperH}mm; margin: 0; display: flex; flex-direction: column; }
-    ${fitToPageCss(printableH)}
-    .page-content { flex: 1 0 auto; }
+    body { font-family: Arial, sans-serif; margin: 0; padding: 5.5% 6%; }
+    @media print { body { padding: 0; } }
     @page { size: ${pageSizeRule}; margin: ${pageMargin.v} ${pageMargin.h}; }
     ${letterhead ? '@page :first { margin-top: 45mm; }' : ''}
-    .header { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 12px; border-bottom: 2px solid #14b8a6; padding-bottom: 8px; }
-    .header img { height: 60px; }
+    .sheet { container-type: inline-size; width: calc(var(--fit, 1) * 100%); margin: 0 auto; }
+    /* Sticky footer: .page-content soaks up the leftover height so the footer
+       lands at the bottom; a long invoice just flows onto the next page. */
+    .sheet-inner { display: flex; flex-direction: column; min-height: calc(100cqw * ${ratio}); font-size: ${baseFont}cqw; line-height: 1.3; }
+    .page-content { flex: 1 0 auto; display: flex; flex-direction: column; }
+    /* Share out some of the spare height between the sections. */
+    .spacer { flex: 1 1 0; max-height: 2.5em; }
+    p { margin: 0.8em 0; }
+    h3 { margin: 0.8em 0 0; font-size: 1.15em; }
+    .header { display: flex; align-items: center; justify-content: center; gap: 1em; margin-bottom: 0.9em; border-bottom: 0.15em solid #14b8a6; padding-bottom: 0.6em; }
+    .header img { height: 4.6em; }
     .header-text { text-align: left; }
-    .header h1 { color: #14b8a6; margin: 0; font-size: 26px; }
-    .header .tagline { color: #666; font-size: 14px; margin: 1px 0; }
-    .info { display: flex; justify-content: space-between; margin-bottom: 12px; }
+    .header h1 { color: #14b8a6; margin: 0; font-size: 2em; }
+    .header .tagline { color: #666; margin: 0.1em 0; }
+    .info { display: flex; justify-content: space-between; gap: 1em; margin-bottom: 0.6em; }
     .info-box { flex: 1; }
-    .info-box h3 { margin: 0 0 6px 0; color: #14b8a6; font-size: 15px; }
-    .info-box p { margin: 2px 0; }
-    .badge { display: inline-block; padding: 4px 14px; background: #14b8a6; color: white; border-radius: 5px; font-weight: bold; font-size: 14px; }
-    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
-    th, td { border: 1px solid #ddd; padding: 7px 8px; text-align: left; }
+    .info-box h3 { margin: 0 0 0.35em 0; color: #14b8a6; font-size: 1.1em; }
+    .info-box p { margin: 0.2em 0; }
+    .badge { display: inline-block; padding: 0.3em 1em; background: #14b8a6; color: white; border-radius: 0.35em; font-weight: bold; }
+    table { width: 100%; border-collapse: collapse; margin: 0.7em 0; }
+    th, td { border: 1px solid #ddd; padding: 0.4em 0.6em; text-align: left; }
+    th:last-child, td:last-child { white-space: nowrap; }
     th { background: #14b8a6; color: white; }
-    .totals { float: right; width: 300px; margin-top: 12px; }
+    .totals { float: right; width: 55%; margin-top: 0.6em; }
     .totals table { margin: 0; }
-    .totals .grand-total { background: #14b8a6; color: white; font-weight: bold; font-size: 17px; }
-    /* Doctor signature + thank-you note + hospital address are the last
-       flex child, always pushed to the page's bottom edge by .page-content
-       above soaking up the leftover space (see body/.page-content above). */
-    .print-footer { flex-shrink: 0; margin-top: 40px; padding: 0 3mm; break-inside: avoid; page-break-inside: avoid; }
-    .sig-block { text-align: right; margin-bottom: 18px; }
-    .sig-line { border-top: 1px solid #000; width: 200px; margin-top: 40px; margin-left: auto; margin-bottom: 4px; }
-    .sig-block .doctor-name { font-weight: bold; font-size: 14px; }
-    .sig-block .reg { font-size: 12px; color: #555; }
-    .thank-you { text-align: center; font-size: 13px; color: #888; margin-bottom: 10px; }
-    .page-footer { text-align: center; font-size: 15px; color: #555; border-top: 1px solid #ddd; padding-top: 8px; }
-    .footer-bar { height: 6px; background: #14b8a6; margin-top: 10px; }
+    .totals .grand-total { background: #14b8a6; color: white; font-weight: bold; font-size: 1.2em; }
+    .print-footer { flex-shrink: 0; margin-top: 1.5em; break-inside: avoid; page-break-inside: avoid; }
+    .sig-block { text-align: right; margin-bottom: 0.8em; }
+    .sig-block p { margin: 0; }
+    .sig-line { border-top: 1px solid #000; width: 14em; margin-top: 2.5em; margin-left: auto; margin-bottom: 0.3em; }
+    .sig-block .reg { font-size: 0.9em; color: #555; }
+    .thank-you { text-align: center; color: #777; }
+    .thank-you p { margin: 0 0 0.5em; }
+    .page-footer { text-align: center; color: #444; border-top: 1px solid #ddd; padding-top: 0.5em; }
+    .footer-bar { height: 0.4em; background: #14b8a6; }
     /* Shown on "Preview & Print" before the invoice is saved: the number on
        it is only the expected next one, not a reserved invoice number. */
-    .draft-mark { text-align: center; color: #b91c1c; border: 2px dashed #b91c1c; font-weight: bold; letter-spacing: 2px; padding: 4px; margin-bottom: 8px; }
+    .draft-mark { text-align: center; color: #b91c1c; border: 2px dashed #b91c1c; font-weight: bold; letter-spacing: 2px; padding: 0.3em; margin-bottom: 0.6em; }
   </style>
 </head>
 <body>
+  <div class="sheet">
+  <div class="sheet-inner">
   ${data.is_draft ? '<div class="draft-mark">DRAFT — NOT A VALID INVOICE</div>' : ''}
   <div class="page-content">
   ${letterhead ? '' : `
@@ -219,10 +226,11 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
   </div>
   `}
 
-  <div style="text-align: center; margin-bottom: 20px;">
+  <div style="text-align: center; margin-bottom: 1em;">
     <span class="badge">${data.invoice_type === 'OP' ? 'OUT PATIENT (O/P)' : 'IN PATIENT (I/P)'}</span>
   </div>
 
+  <div class="spacer"></div>
   <div class="info">
     <div class="info-box">
       <h3>Patient Details:</h3>
@@ -244,6 +252,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     </div>
   </div>
 
+  <div class="spacer"></div>
   <h3>Charges Breakdown:</h3>
   <table>
     <thead>
@@ -258,7 +267,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
       ${data.charge_layout === 'summary' ? buildSummaryRows(data) : `
       ${data.registration_fee > 0 ? `
         <tr style="background:#f0fdfa;">
-          <td><strong>Registration Fee</strong>${data.reg_fee_already_paid ? ' <span style="font-size:12px;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
+          <td><strong>Registration Fee</strong>${data.reg_fee_already_paid ? ' <span style="font-size:0.85em;color:#0d9488;font-style:italic;">(already paid at registration)</span>' : ''}</td>
           <td>-</td>
           <td>-</td>
           <td>₹${data.registration_fee.toFixed(2)}</td>
@@ -351,6 +360,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     </tbody>
   </table>
 
+  <div class="spacer"></div>
   <div class="totals-wrap">
   <div class="totals">
     <table>
@@ -405,7 +415,7 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
   </div>
 
   ${data.notes ? `
-    <div style="margin-top: 30px;">
+    <div style="margin-top: 1.5em;">
       <strong>Notes:</strong>
       <p>${escapeHtmlMultiline(data.notes)}</p>
     </div>
@@ -422,11 +432,14 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     </div>
     <div class="footer-bar"></div>
     <div class="page-footer">
-      ${HOSPITAL.address} &nbsp;|&nbsp; ${HOSPITAL.phone} &nbsp;|&nbsp; ${HOSPITAL.website}<br>
+      ${HOSPITAL.address}<br>
+      ${HOSPITAL.phone} &nbsp;|&nbsp; ${HOSPITAL.website}<br>
       Reg No: ${HOSPITAL.regNo}
     </div>
   </div>
-  ${fitToPageScript({ printableMm: printableH, measureWidthMm: paperW - 2 * parseFloat(pageMargin.h), printPadPx: 20 })}
+  </div>
+  </div>
+  ${fitSheetScript({ ratio, minScale: 0.65 })}
 </body>
 </html>`;
 };
