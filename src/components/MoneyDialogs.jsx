@@ -108,8 +108,8 @@ export const ChangeModeDialog = ({ title, summary, currentMode, onSave, onClose 
 // `due` is both the suggested and the largest amount; leave it undefined for no
 // limit (a new advance). onSave gets { amount, mode, date, note } and, for money
 // received (`askReference`), the bank's transaction ID when the mode is UPI.
-export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submitLabel = 'Save', askReference = false, onSave, onClose }) => {
-  const [form, setForm] = useState({ amount: due ?? '', mode: modes[0].value, date: todayLocalDateStr(), note: '', reference: '' });
+export const PayDialog = ({ title, summary, due, modes = RECEIPT_OPTIONS, submitLabel = 'Save', askReference = false, defaultAmount, onSave, onClose }) => {
+  const [form, setForm] = useState({ amount: due ?? defaultAmount ?? '', mode: modes[0].value, date: todayLocalDateStr(), note: '', reference: '' });
   const wantsReference = askReference && needsReference(form.mode);
   const [proofFile, setProofFile] = useState(null);
   const { saving, error, setError, run } = useSubmit(onClose);

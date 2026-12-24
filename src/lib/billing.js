@@ -333,7 +333,7 @@ export const attachProofSafely = async (kind, id, paymentId, file, key) => {
 
 // ---- Patient advances ------------------------------------------------------
 
-export const addAdvance = async ({ patient, amount, mode, date, note = '', reference = '', proofFile = null }) => {
+export const addAdvance = async ({ patient, amount, mode, date, note = '', reference = '', proofFile = null, purpose = '' }) => {
   const value = checked(checkAmount(amount, Number.MAX_SAFE_INTEGER, 'advance amount'));
   const { by, byName, at } = stamp();
   const ref = doc(collection(db, 'patient_advances'));
@@ -342,6 +342,7 @@ export const addAdvance = async ({ patient, amount, mode, date, note = '', refer
     patient_name: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
     mrd_number: patient.mrd_number || patient.patient_number || '',
     amount: value, mode, date, note,
+    ...(purpose ? { purpose } : {}),
     ...(needsReference(mode) ? { reference, verification: 'pending' } : {}),
     applications: [], refunds: [],
     created_by: by, created_by_name: byName, created_at: at,

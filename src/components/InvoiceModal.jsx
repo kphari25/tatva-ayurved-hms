@@ -4,15 +4,17 @@ import { invoiceMessage, invoiceTemplate, invoiceCopyTemplate } from '../lib/wha
 import { buildInvoicePdfBase64, invoicePdfFilename } from '../lib/invoicePdf';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
 import { collection, doc, getDoc, updateDoc, query, where, getDocs } from 'firebase/firestore';
-import { advanceBalance, formatRupees, planNewBill, ADVANCE_MODE } from '../lib/payments';
-import { saveInvoiceWithAdvances, assertReferenceFree, attachProofSafely } from '../lib/billing';
+import { advanceBalance, formatRupees, isCancelled, planNewBill, ADVANCE_MODE } from '../lib/payments';
+import { addAdvance, saveInvoiceWithAdvances, assertReferenceFree, attachProofSafely } from '../lib/billing';
+import { PayDialog } from './MoneyDialogs';
+import AdvanceReceiptModal from './AdvanceReceiptModal';
 import { checkProofFile } from '../lib/paymentProof';
 import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import { db } from '../lib/firebase';
 import { peekNextDocumentNumber, reserveNextDocumentNumber } from '../lib/documentNumbers';
 import { sendInvoiceSMS } from '../lib/sms';
 import { ROOMS, ROOM_TYPES, ROOM_RATES, getRoomRate } from '../lib/rooms';
-import { addDaysToDateString, todayLocalDateStr } from '../lib/formatDate';
+import { addDaysToDateString, formatDateOnly, todayLocalDateStr } from '../lib/formatDate';
 import { buildInvoicePrintHTML } from '../lib/invoicePrint';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { buildChargeLines } from '../lib/invoiceCharges';
@@ -145,16 +147,48 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
   // Money taken now. Blank means the whole balance, which is the usual case.
   const [received, setReceived] = useState('');
   const [proofFile, setProofFile] = useState(null);
-  const [advances, setAdvances] = useState([]);
+  // Everything this patient has paid ahead, including what is used up (its
+  // receipt can still be reprinted).
+  const [paidAhead, setPaidAhead] = useState([]);
+  const advances = paidAhead.filter(a => advanceBalance(a) > 0);
+  const [receiving, setReceiving] = useState(''); // '' | 'registration' | 'advance'
+  const [receipt, setReceipt] = useState(null);
   const [useAdvance, setUseAdvance] = useState(true);
   useEffect(() => {
     const patientId = patient?.firebaseId || patient?.id;
     if (!patientId) return;
     getDocs(query(collection(db, 'patient_advances'), where('patient_id', '==', patientId)))
-      .then(snap => setAdvances(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => advanceBalance(a) > 0)))
+      .then(snap => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => !isCancelled(a));
+        setPaidAhead(list);
+        // A registration fee taken earlier and not yet billed belongs on this invoice.
+        const fee = list.find(a => a.purpose === 'registration' && !a.applications?.length && advanceBalance(a) > 0);
+        if (fee) setFormData(prev => (Number(prev.registration_fee) > 0 ? prev : { ...prev, registration_fee: fee.amount }));
+      })
       .catch(e => console.error('Error loading advances:', e));
   }, [patient]);
   const advanceAvailable = advances.reduce((sum, a) => sum + advanceBalance(a), 0);
+  // Its money is deducted as an advance, so "Already Paid" would deduct it twice.
+  const regFeeHeld = advances.some(a => a.purpose === 'registration');
+
+  // Records the money, so every receipt handed out is in the accounts, then
+  // shows the receipt. The invoice made later uses it up.
+  const receiveAhead = async (payment) => {
+    const purpose = receiving;
+    const ref = await addAdvance({ patient, ...payment, purpose });
+    // The money is saved; a failure from here on must not look like it was not.
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const saved = { ...snap.data(), id: snap.id };
+      setPaidAhead(prev => [...prev, saved]);
+      setUseAdvance(true);
+      if (purpose === 'registration') {
+        setFormData(prev => ({ ...prev, registration_fee: Number(prev.registration_fee) > 0 ? prev.registration_fee : saved.amount, reg_fee_already_paid: false }));
+      }
+      setReceipt(saved);
+    } catch (e) { console.error('Could not open the receipt:', e); }
+  };
 
   const calcMessTotal = (meals) =>
     Object.values(meals).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
@@ -636,6 +670,31 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
             </div>
           </div>
 
+          {/* Money paid before the invoice */}
+          <div className="mb-6 border border-amber-200 bg-amber-50 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-gray-800 mr-auto">Paid before the invoice</span>
+              {[['registration', 'Registration fee receipt'], ['advance', 'Advance receipt']].map(([purpose, label]) => (
+                <button
+                  key={purpose}
+                  type="button"
+                  onClick={() => setReceiving(purpose)}
+                  disabled={!!savedInvoiceData || saving}
+                  className="px-3 py-1.5 bg-white border border-teal-600 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-50 flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" /> {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-600 mt-1">Records the money received and prints its receipt. It is then deducted from the invoice.</p>
+            {paidAhead.map(a => (
+              <div key={a.id} className="flex items-center gap-2 mt-2 text-sm text-gray-800">
+                <span className="mr-auto">{formatDateOnly(a.date)} · {a.purpose === 'registration' ? 'Registration fee' : 'Advance'} · {formatRupees(a.amount)} ({a.mode})</span>
+                <button type="button" onClick={() => setReceipt(a)} className="px-2 py-1 text-teal-700 hover:underline">Reprint</button>
+              </div>
+            ))}
+          </div>
+
           {/* Invoice Type Selection */}
           <div className="mb-6">
             <label className="block text-sm font-medium text-gray-700 mb-3">Invoice Type</label>
@@ -699,11 +758,13 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
                     <input
                       type="checkbox"
                       checked={formData.reg_fee_already_paid}
+                      disabled={regFeeHeld}
                       onChange={(e) => setFormData({ ...formData, reg_fee_already_paid: e.target.checked })}
                       className="w-4 h-4 accent-teal-600"
                     />
                     Already Paid
                   </label>
+                  {regFeeHeld && <span className="text-xs text-teal-700">Receipt taken: deducted as advance</span>}
                   {formData.reg_fee_already_paid && (
                     <span className="text-xs bg-teal-600 text-white px-2 py-0.5 rounded-full">Deducted from total</span>
                   )}
@@ -1302,6 +1363,18 @@ const InvoiceModal = ({ patient, onClose, onSave, registrationFee = 0, consultat
         </div>
       </div>
     </div>
+
+    {receiving && (
+      <PayDialog
+        title={`${receiving === 'registration' ? 'Registration fee' : 'Advance'} from ${patient.first_name} ${patient.last_name || ''}`}
+        submitLabel="Receive & show receipt"
+        askReference
+        defaultAmount={receiving === 'registration' && Number(formData.registration_fee) > 0 ? formData.registration_fee : ''}
+        onSave={receiveAhead}
+        onClose={() => setReceiving('')}
+      />
+    )}
+    {receipt && <AdvanceReceiptModal advance={receipt} onClose={() => setReceipt(null)} />}
 
     {/* Print Preview — in-page iframe, printed via its own contentWindow,
         rather than a popup window (see printPreviewData state above). */}
