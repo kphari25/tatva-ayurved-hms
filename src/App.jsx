@@ -46,7 +46,7 @@ import UserActivityReport from './components/UserActivityReport';
 import Reports from './components/Reports';
 import DatabaseBackupRestore from './components/DatabaseBackupRestore';
 import { subscribeAdminSectionHidden, setAdminSectionHidden } from './lib/appSettings';
-import { useIdleLogout, markActivity, clearActivity, getLastActivity, isSessionIdleExpired, IDLE_TIMEOUT_MS } from './lib/useIdleLogout';
+import { useIdleLogout, markActivity, clearActivity, getLastActivity, isSessionIdleExpired, idleTimeoutMsFor } from './lib/useIdleLogout';
 
 // Gates only *showing* the Administration menu again — hiding it needs no
 // gate, since that only narrows what a shared login can reach. This is a
@@ -98,7 +98,9 @@ function App() {
     let unsubscribeSettings = null;
     const unsubscribeAuth = onAuthStateChanged(auth, (restoredFirebaseUser) => {
       let firebaseUser = restoredFirebaseUser;
-      const savedUser = localStorage.getItem('currentUser');      if (savedUser && firebaseUser && isSessionIdleExpired()) {
+      const savedUser = localStorage.getItem('currentUser');      let savedProfile = null;
+      try { savedProfile = JSON.parse(savedUser); } catch { /* handled below */ }
+      if (savedUser && firebaseUser && isSessionIdleExpired(idleTimeoutMsFor(savedProfile))) {
         // The saved login sat idle past the limit (browser closed or the
         // computer asleep) — treat it as logged out and require a fresh login.
         endSession(getLastActivity());
@@ -291,12 +293,13 @@ function App() {
     }
   };
 
-  // Automatic logout after IDLE_TIMEOUT_MS with no activity (any open tab).
+  // Automatic logout after the user's idle limit with no activity (any open tab).
+  const idleTimeoutMs = idleTimeoutMsFor(currentUser);
   const handleIdleTimeout = (lastActivityMs) => {
-    setLogoutNotice(`You were signed out after ${IDLE_TIMEOUT_MS / 60000} minutes of inactivity. Please log in again.`);
+    setLogoutNotice(`You were signed out after ${idleTimeoutMs / 60000} minutes of inactivity. Please log in again.`);
     performLogout(lastActivityMs);
   };
-  const { secondsLeft: idleSecondsLeft, stayActive } = useIdleLogout(Boolean(currentUser), handleIdleTimeout);
+  const { secondsLeft: idleSecondsLeft, stayActive } = useIdleLogout(Boolean(currentUser), handleIdleTimeout, idleTimeoutMs);
 
   // Hiding needs no gate — it only narrows access. Showing the section
   // again is what needs the passcode, so a passcode prompt opens instead
