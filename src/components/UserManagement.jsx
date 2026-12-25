@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { IDLE_TIMEOUT_MS, MIN_IDLE_MINUTES, MAX_IDLE_MINUTES } from '../lib/useIdleLogout';
 import { peekNextEmployeeId, assignNextEmployeeId } from '../lib/employeeId';
 import { clearDoctorsCache } from '../lib/doctors';
 
@@ -248,6 +249,7 @@ const UserManagement = () => {
       employee_id: editUser.employee_id || '',
       password: '',
       is_active: editUser.is_active !== false,
+      idle_timeout_minutes: editUser.idle_timeout_minutes || '',
       permissions: initPerms,
       notes: editUser.notes || ''
     } : {
@@ -262,6 +264,7 @@ const UserManagement = () => {
       employee_id: '',
       password: '',
       is_active: true,
+      idle_timeout_minutes: '',
       permissions: rolePermissions['front_office'],
       notes: ''
     });
@@ -313,6 +316,12 @@ const UserManagement = () => {
       if (!userData.email.trim()) { alert('Email is required'); return; }
       if (!editUser && !userData.password.trim()) { alert('Password is required for new users'); return; }
 
+      const idleMinutes = Number(userData.idle_timeout_minutes) || 0;
+      if (String(userData.idle_timeout_minutes).trim() !== '' && (!Number.isInteger(idleMinutes) || idleMinutes < MIN_IDLE_MINUTES || idleMinutes > MAX_IDLE_MINUTES)) {
+        alert(`Auto sign-out must be a whole number of minutes from ${MIN_IDLE_MINUTES} to ${MAX_IDLE_MINUTES}, or blank`);
+        return;
+      }
+
       // Check duplicate email
       const existingUser = users.find(u => u.email === userData.email && u.id !== editUser?.id);
       if (existingUser) { alert('A user with this email already exists'); return; }
@@ -339,6 +348,7 @@ const UserManagement = () => {
           department: userData.department.trim(),
           employee_id: employeeId,
           is_active: userData.is_active,
+          idle_timeout_minutes: idleMinutes, // 0 = the standard limit
           permissions: userData.permissions,
           notes: userData.notes.trim(),
           updated_at: new Date().toISOString()
@@ -626,6 +636,17 @@ const UserManagement = () => {
                   <p className="text-xs text-gray-500">Inactive users cannot log into the system</p>
                 </div>
               </label>
+            </div>
+
+            {/* Auto sign-out */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="idle-timeout">Auto sign-out after (minutes)</label>
+              <input id="idle-timeout" type="number" min={MIN_IDLE_MINUTES} max={MAX_IDLE_MINUTES} step="1"
+                value={userData.idle_timeout_minutes}
+                onChange={(e) => setUserData(prev => ({ ...prev, idle_timeout_minutes: e.target.value }))}
+                placeholder={String(IDLE_TIMEOUT_MS / 60000)}
+                className="w-40 px-3 py-2 border border-gray-300 rounded-lg" />
+              <p className="text-xs text-gray-500 mt-1">Signs this user out after this long without activity. Leave blank for the standard {IDLE_TIMEOUT_MS / 60000} minutes. Applies from their next login.</p>
             </div>
 
             {/* Notes */}

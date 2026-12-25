@@ -74,6 +74,7 @@ export default async function handler(req, res) {
       qualification: userData.qualification || '',
       employee_id: userData.employee_id || '',
       must_change_password: userData.must_change_password === true,
+      idle_timeout_minutes: Number(userData.idle_timeout_minutes) || 0,
     };
     const firebaseToken = await mintFirebaseToken(match.id, { role: user.role });
     res.status(200).json({ success: true, token: createSessionToken(user), firebaseToken, user });

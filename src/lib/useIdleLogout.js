@@ -6,7 +6,9 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 // and so a tab that was closed or asleep is judged by real elapsed time rather
 // than by a timer the browser may have paused.
 
-export const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+export const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // unless the user has their own
+export const MIN_IDLE_MINUTES = 2; // leaves room for the warning
+export const MAX_IDLE_MINUTES = 240;
 export const IDLE_WARNING_MS = 60 * 1000; // warn this long before logging out
 
 const KEY = 'lastActivityAt';
@@ -29,17 +31,25 @@ export const getLastActivity = () => {
   }
 };
 
+// The limit for this user: their idle_timeout_minutes (set in User
+// Management), or the standard one when it is blank or unusable.
+export const idleTimeoutMsFor = (user) => {
+  const minutes = Number(user?.idle_timeout_minutes);
+  if (!(minutes > 0)) return IDLE_TIMEOUT_MS;
+  return Math.min(MAX_IDLE_MINUTES, Math.max(MIN_IDLE_MINUTES, Math.round(minutes))) * 60 * 1000;
+};
+
 // True when a saved login has been idle past the limit (e.g. the browser was
 // closed and reopened later). No recorded activity at all counts as fresh.
-export const isSessionIdleExpired = () => {
+export const isSessionIdleExpired = (timeoutMs = IDLE_TIMEOUT_MS) => {
   const last = getLastActivity();
-  return last !== null && Date.now() - last >= IDLE_TIMEOUT_MS;
+  return last !== null && Date.now() - last >= timeoutMs;
 };
 
 // onTimeout(lastActivityMs) runs once when the idle limit is reached.
 // Returns { secondsLeft, stayActive }: secondsLeft is null normally, and counts
 // down during the final warning minute; stayActive() cancels the warning.
-export const useIdleLogout = (enabled, onTimeout) => {
+export const useIdleLogout = (enabled, onTimeout, timeoutMs = IDLE_TIMEOUT_MS) => {
   const [secondsLeft, setSecondsLeft] = useState(null);
   const warningRef = useRef(false);
   const firedRef = useRef(false);
@@ -71,14 +81,14 @@ export const useIdleLogout = (enabled, onTimeout) => {
       if (firedRef.current) return;
       const last = getLastActivity() ?? Date.now();
       const idle = Date.now() - last;
-      if (idle >= IDLE_TIMEOUT_MS) {
+      if (idle >= timeoutMs) {
         firedRef.current = true;
         onTimeoutRef.current(last);
         return;
       }
-      if (idle >= IDLE_TIMEOUT_MS - IDLE_WARNING_MS) {
+      if (idle >= timeoutMs - IDLE_WARNING_MS) {
         warningRef.current = true;
-        setSecondsLeft(Math.ceil((IDLE_TIMEOUT_MS - idle) / 1000));
+        setSecondsLeft(Math.ceil((timeoutMs - idle) / 1000));
       } else {
         warningRef.current = false;
         setSecondsLeft(null);
@@ -94,7 +104,7 @@ export const useIdleLogout = (enabled, onTimeout) => {
       document.removeEventListener('visibilitychange', tick);
       clearInterval(id);
     };
-  }, [enabled]);
+  }, [enabled, timeoutMs]);
 
   const stayActive = useCallback(() => {
     warningRef.current = false;
