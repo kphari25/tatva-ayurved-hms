@@ -12,6 +12,7 @@ import { IP_HISTORY_FIELDS, OP_HISTORY_FIELDS, withHistoryText } from '../lib/hi
 import { buildMedicineItemsTableHTML } from '../lib/medicineSummary';
 import { fitToPageCss, fitToPageScript } from '../lib/printFit';
 import { escapeDeep } from '../lib/escapeHtml';
+import { withoutPrices } from '../lib/treatmentHistory';
 
 const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -512,7 +513,7 @@ ${(form.daily_treatments || []).filter(t => t.treatment || t.medicines).length ?
     ${(form.daily_treatments || []).filter(t => t.treatment || t.medicines).map(t => `
       <tr>
         <td>${t.date ? new Date(t.date).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }) : ''}</td>
-        <td>${t.treatment || ''}</td>
+        <td>${withoutPrices(t.treatment)}</td>
         <td>${t.medicines || ''}</td>
         <td>${t.notes || ''}</td>
       </tr>`).join('')}

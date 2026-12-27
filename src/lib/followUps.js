@@ -3,6 +3,7 @@
 import { buildMedicineItemsTableHTML } from './medicineSummary';
 import { escapeFields, escapeHtmlMultiline } from './escapeHtml';
 import { formatDateOnly } from './formatDate';
+import { withoutPrices } from './treatmentHistory';
 
 const fmtDate = (d) => formatDateOnly(d);
 
@@ -44,7 +45,7 @@ export const sortFollowUps = (list) => (list || []).map(normFollowUp).sort((a, b
 export const buildVitalsRows = (entries) => entries.filter(e => e.bp_morning || e.bp_evening || e.temperature || e.pulse || e.spo2 || e.weight)
   .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.bp_morning || ''}</td><td>${e.bp_evening || ''}</td><td>${e.temperature || ''}</td><td>${e.pulse || ''}</td><td>${e.spo2 || ''}</td><td>${e.weight || ''}</td></tr>`).join('');
 export const buildTreatmentRows = (entries) => entries.filter(e => e.treatment_performed || e.medicines_given)
-  .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.treatment_performed || ''}</td><td>${buildMedicineItemsTableHTML(e.medicine_items) || e.medicines_given || ''}</td></tr>`).join('');
+  .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${withoutPrices(e.treatment_performed)}</td><td>${buildMedicineItemsTableHTML(e.medicine_items) || e.medicines_given || ''}</td></tr>`).join('');
 const buildReportRows = (entries) => entries.filter(e => e.doctors_notes || e.diet)
   .map(e => `<tr><td>${fmtDate(e.date)}</td><td>${e.doctors_notes || ''}${e.diet ? `${e.doctors_notes ? '<br>' : ''}<strong>Diet:</strong> ${e.diet}` : ''}</td><td>${e.created_by || ''}</td></tr>`).join('');
 

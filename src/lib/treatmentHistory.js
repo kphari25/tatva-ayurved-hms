@@ -4,8 +4,9 @@
 import { escapeHtml as esc } from './escapeHtml';
 import { formatDateOnly, todayLocalDateStr } from './formatDate';
 
-// The treatment pickers add "(₹1,500)" after the name; prices aren't wanted.
-const withoutPrices = (text) => String(text ?? '').replace(/\s*\(₹[\d,.]+\)/g, '').trim();
+// The treatment pickers add "(₹1,500)" after the name; prices aren't wanted on
+// clinical printouts.
+export const withoutPrices = (text) => String(text ?? '').replace(/\s*\(₹[\d,.]+\)/g, '').trim();
 
 // [{ date, treatments: [text, …] }], oldest date first. Entries without a
 // treatment are left out, as are future-dated ones ("Treatment Days" creates

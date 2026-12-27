@@ -25,6 +25,7 @@ import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { buildFollowUpPrintHTML } from '../lib/followUps';
+import { withoutPrices } from '../lib/treatmentHistory';
 
 const PRINT_SECTIONS = [
   { id: 'assessment', label: 'Initial Assessment' },
@@ -226,7 +227,7 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
       <td>${fmtDate(v.date)}${v.time ? `<br>${fmtTime12h(v.time)}` : ''}</td>
       <td>${v.clinical_findings || ''}</td>
       <td>${buildMedicineItemsTableHTML(v.medicine_items) || v.medication_notes || ''}</td>
-      <td>${v.treatment_notes || v.medicines_procedures || ''}</td>
+      <td>${withoutPrices(v.treatment_notes || v.medicines_procedures)}</td>
       <td>${v.pain_intensity_score || ''}</td>
       <td>${fmtDate(v.next_followup_date)}</td>
       <td>${v.signed_by || ''}</td>
