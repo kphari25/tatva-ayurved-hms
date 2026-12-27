@@ -46,8 +46,32 @@ const table = (items, withDate) => {
   </table>`;
 };
 
+// Free text from the IP Case Sheet, one row per line. It is a table so that a
+// long list splits across pages with its heading repeated (see printFill.js).
+const notes = (heading, text) => {
+  const lines = String(text || '').split('\n').map(l => l.trimEnd()).filter(l => l.trim());
+  if (!lines.length) return '';
+  return `
+  <table class="grid notes">
+    <thead><tr><th>${heading}</th></tr></thead>
+    <tbody>${lines.map(l => `<tr><td>${esc(l)}</td></tr>`).join('')}</tbody>
+  </table>`;
+};
+
+// `caseSheet` is passed only when the user chose to include it.
+const caseSheetSections = (caseSheet) => {
+  if (!caseSheet) return '';
+  const reports = (caseSheet.investigation_attachments || [])
+    .map(a => {
+      const day = a.uploaded_at ? fmtDate(a.uploaded_at) : '';
+      return `${a.report_type || 'Report'}${day ? ` (${day})` : ''}`;
+    }).join(', ');
+  const investigations = [caseSheet.investigations, reports && `Reports on file: ${reports}`].filter(Boolean).join('\n');
+  return notes('Investigations', investigations) + notes('Procedures', caseSheet.procedure);
+};
+
 export const buildPrescriptionHTML = ({
-  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {}, procedures = '',
+  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {}, procedures = '', caseSheet = null,
 }) => {
   const paper = PAPER[pageSize] || PAPER.A4;
   const widthMm = paper.w - 2 * paper.m;
@@ -75,6 +99,11 @@ export const buildPrescriptionHTML = ({
   // Text outside the table grows half as fast as the table itself.
   const soft = (px) => `calc(${px}px * (1 + (var(--s, 1) - 1) * 0.5))`;
   const sized = (px) => `calc(${px}px * var(--s, 1))`;
+
+  const typedProcedures = String(procedures || '').trim();
+  // The blank write-in box is left out when the case sheet already supplies the
+  // procedures; anything typed in the window is always printed.
+  const showProcedureBox = !!typedProcedures || !String(caseSheet?.procedure || '').trim();
 
   return `<!DOCTYPE html>
 <html>
@@ -118,6 +147,11 @@ export const buildPrescriptionHTML = ({
     table.grid th { background: #f0f0f0; font-weight: bold; }
     table.grid tbody td { padding-top: calc(${sized(6)} + var(--rp, 0px)); padding-bottom: calc(${sized(6)} + var(--rp, 0px)); }
     table.grid tr { break-inside: avoid; page-break-inside: avoid; }
+    /* Case sheet text: lines of one block, so no rules between them and no
+       stretching to fill the page. */
+    table.grid.notes tbody td { border-top: 0; border-bottom: 0; padding: 2px 8px; white-space: pre-wrap; }
+    table.grid.notes tbody tr:first-child td { padding-top: 6px; }
+    table.grid.notes tbody tr:last-child td { padding-bottom: 6px; border-bottom: 1px solid #aaa; }
     /* Procedures the doctor decides on after examining the patient: typed text,
        or an empty box to write in by hand. */
     .procedures { margin-top: 10px; break-inside: avoid; page-break-inside: avoid; }
@@ -152,10 +186,11 @@ export const buildPrescriptionHTML = ({
   ${dischargeMedicines.length > 0 ? `
   <div class="section-title">Advised on Discharge${dischargeDate ? ` (${fmtDate(dischargeDate)})` : ''}</div>
   ${table(dischargeMedicines, false)}` : ''}
-  <div class="procedures">
+  ${caseSheetSections(caseSheet)}
+  ${showProcedureBox ? `<div class="procedures">
     <div class="section-title" style="margin-top:0;">Procedures Advised</div>
-    <div class="box">${esc(String(procedures || '').trim())}</div>
-  </div>
+    <div class="box">${esc(typedProcedures)}</div>
+  </div>` : ''}
   </div>
 
   <div class="print-footer">

@@ -74,6 +74,10 @@ export const fillPageScript = ({ availableMm, widthMm, minScale = 0.8, maxScale 
       Array.prototype.slice.call(pc.children).forEach(function (node) {
         if (node.tagName !== 'TABLE' || !node.classList.contains('grid')) {
           sheet.appendChild(node);
+          if (tall() > room && sheet.children.length > 1) {
+            newSheet();
+            sheet.appendChild(node);
+          }
           return;
         }
         var heading = sheet.lastElementChild;
@@ -106,6 +110,9 @@ export const fillPageScript = ({ availableMm, widthMm, minScale = 0.8, maxScale 
         var title = from && from.previousElementSibling;
         if (!title || !title.classList.contains('section-title')) title = null;
         pf.remove();
+        // Anything printed below that table stays below it.
+        var after = [];
+        for (var next = from && from.nextElementSibling; next; next = next.nextElementSibling) after.push(next);
         newSheet();
         if (moving.length) {
           var whole = moving.length === from.tBodies[0].rows.length;
@@ -113,6 +120,7 @@ export const fillPageScript = ({ availableMm, widthMm, minScale = 0.8, maxScale 
           var carried = newTable(from);
           moving.forEach(function (row) { carried.tBodies[0].appendChild(row); });
           if (whole) from.remove();
+          after.forEach(function (node) { sheet.appendChild(node); });
         }
         sheet.appendChild(pf);
       }

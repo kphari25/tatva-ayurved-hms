@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Printer, Pill } from 'lucide-react';
 import { db } from '../lib/firebase';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import PrintSectionModal from './PrintSectionModal';
 import { formatDateOnly } from '../lib/formatDate';
 import { fetchLatestDischargeSummary } from '../lib/dischargeSummary';
@@ -35,6 +35,11 @@ const PrescriptionModal = ({ patient, onClose }) => {
   // their own box; left empty, the box prints blank to write in by hand. Not
   // stored, so it applies to the prescriptions printed while this window is open.
   const [procedures, setProcedures] = useState('');
+  // IP only: investigations & procedure from the IP Case Sheet, printed when
+  // ticked. null = no case sheet saved (or it could not be read).
+  const [caseSheet, setCaseSheet] = useState(null);
+  const [caseSheetError, setCaseSheetError] = useState(false);
+  const [includeCaseSheet, setIncludeCaseSheet] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showPrintOptions, setShowPrintOptions] = useState(false);
   // Print preview — in-page iframe printed via its own contentWindow, same
@@ -72,11 +77,24 @@ const PrescriptionModal = ({ patient, onClose }) => {
       // designation/registration number on the print — never the medicines.
       const doctorsPromise = loadDoctorsList().catch(() => []);
 
-      const [entries, latestSummary, doctorsList] = await Promise.all([
+      // A failure here only costs the optional sections, never the medicines.
+      const caseSheetPromise = isIP
+        ? getDoc(doc(db, 'ip_case_sheets', patientId))
+          .then(snap => (snap.exists() ? snap.data() : null))
+          .catch(e => {
+            console.error('Error loading IP case sheet:', e);
+            setCaseSheetError(true);
+            return null;
+          })
+        : Promise.resolve(null);
+
+      const [entries, latestSummary, doctorsList, sheet] = await Promise.all([
         entriesPromise,
         fetchLatestDischargeSummary(patientId),
         doctorsPromise,
+        caseSheetPromise,
       ]);
+      setCaseSheet(sheet);
 
       (isIP ? setIpEntries : setOpEntries)(entries);
 
@@ -103,6 +121,10 @@ const PrescriptionModal = ({ patient, onClose }) => {
   // to always show/print only the latest visit, silently dropping earlier
   // visits' medicines from the prescription.
   const allEntries = isIP ? ipEntries : opEntries;
+  const investigations = String(caseSheet?.investigations || '').trim();
+  const sheetProcedure = String(caseSheet?.procedure || '').trim();
+  const reports = caseSheet?.investigation_attachments || [];
+  const hasCaseSheetDetails = !!(investigations || sheetProcedure || reports.length);
   const previewEntries = allEntries;
 
   const buildPrintHTML = (entries, pageSize = 'A4') => {
@@ -129,6 +151,7 @@ const PrescriptionModal = ({ patient, onClose }) => {
 
     return buildPrescriptionHTML({
       patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate, procedures,
+      caseSheet: includeCaseSheet && hasCaseSheetDetails ? caseSheet : null,
       doctor: { name: attendingDoctor, designation: sigDesignation, registration: sigRegistration },
     });
   };
@@ -215,6 +238,43 @@ const PrescriptionModal = ({ patient, onClose }) => {
               ? 'Automatically compiled from the Medication table entered in IP Daily Progress. Choose which day (or all days) to print above.'
               : 'Automatically compiled from the Medication table entered in every OP Visit Log entry. Choose which visit (or all visits) to print above.'}
           </p>
+
+          {isIP && !loading && (
+            <div className="mb-4 border border-gray-200 rounded-xl p-3">
+              <label className={`flex items-center gap-2 text-sm font-semibold ${hasCaseSheetDetails ? 'text-gray-700 cursor-pointer' : 'text-gray-400'}`}>
+                <input
+                  type="checkbox"
+                  checked={includeCaseSheet && hasCaseSheetDetails}
+                  disabled={!hasCaseSheetDetails}
+                  onChange={e => setIncludeCaseSheet(e.target.checked)}
+                  className="w-4 h-4 accent-teal-600"
+                />
+                Include investigations &amp; procedures from the IP Case Sheet
+              </label>
+              {caseSheetError ? (
+                <p className="text-xs text-red-600 mt-1">Could not read the IP Case Sheet. Close this window and open it again.</p>
+              ) : !hasCaseSheetDetails && (
+                <p className="text-xs text-gray-500 mt-1">Nothing saved yet in the case sheet's Investigations &amp; Procedure tab.</p>
+              )}
+              {includeCaseSheet && hasCaseSheetDetails && (
+                <div className="mt-2 space-y-2 text-sm text-gray-700 bg-gray-50 rounded-lg p-3 max-h-48 overflow-y-auto">
+                  {(investigations || reports.length > 0) && (
+                    <div>
+                      <p className="text-xs font-semibold text-teal-700 uppercase">Investigations</p>
+                      {investigations && <p className="whitespace-pre-wrap">{investigations}</p>}
+                      {reports.length > 0 && <p>Reports on file: {reports.map(r => r.report_type).join(', ')}</p>}
+                    </div>
+                  )}
+                  {sheetProcedure && (
+                    <div>
+                      <p className="text-xs font-semibold text-teal-700 uppercase">Procedures</p>
+                      <p className="whitespace-pre-wrap">{sheetProcedure}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mb-4">
             <label className="block text-sm font-semibold text-gray-700 mb-1" htmlFor="rx-procedures">Procedures Advised</label>
