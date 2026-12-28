@@ -183,11 +183,11 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     .header { display: flex; align-items: center; justify-content: center; gap: 1em; margin-bottom: 0.9em; border-bottom: 0.15em solid #14b8a6; padding-bottom: 0.6em; }
     .header img { height: 4.6em; }
     .header-text { text-align: left; }
-    .header h1 { color: #14b8a6; margin: 0; font-size: 2em; }
-    .header .tagline { color: #666; margin: 0.1em 0; }
+    .header h1 { color: #0b4f47; margin: 0; font-size: 2em; }
+    .header .tagline { color: #222; margin: 0.1em 0; }
     .info { display: flex; justify-content: space-between; gap: 1em; margin-bottom: 0.6em; }
     .info-box { flex: 1; }
-    .info-box h3 { margin: 0 0 0.35em 0; color: #14b8a6; font-size: 1.1em; }
+    .info-box h3 { margin: 0 0 0.35em 0; color: #0b4f47; font-size: 1.1em; }
     .info-box p { margin: 0.2em 0; }
     .badge { display: inline-block; padding: 0.3em 1em; border: 0.12em solid #14b8a6; color: #000; border-radius: 0.35em; font-weight: bold; }
     table { width: 100%; border-collapse: collapse; margin: 0.7em 0; }
@@ -203,8 +203,8 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     .sig-block { text-align: right; margin-bottom: 0.8em; }
     .sig-block p { margin: 0; }
     .sig-line { border-top: 1px solid #000; width: 14em; margin-top: 2.5em; margin-left: auto; margin-bottom: 0.3em; }
-    .sig-block .reg { font-size: 0.9em; color: #555; }
-    .thank-you { text-align: center; color: #777; }
+    .sig-block .reg { font-size: 0.9em; color: #222; }
+    .thank-you { text-align: center; color: #222; }
     .thank-you p { margin: 0 0 0.5em; }
     .page-footer { text-align: center; color: #444; border-top: 1px solid #ddd; padding-top: 0.5em; }
     .footer-bar { height: 0.4em; background: #14b8a6; }
