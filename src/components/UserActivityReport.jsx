@@ -135,7 +135,7 @@ const UserActivityReport = () => {
           .header .tagline { color: #666; font-size: 14px; margin: 5px 0; }
           table { width: 100%; border-collapse: collapse; margin: 20px 0; }
           th, td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; font-size: 13px; }
-          th { background: #14b8a6; color: white; }
+          th { background: #e6f7f4; color: #000; border-bottom: 2px solid #14b8a6; }
           .footer { margin-top: 50px; text-align: center; color: #666; font-size: 12px; }
           @media print { button { display: none; } }
         </style>

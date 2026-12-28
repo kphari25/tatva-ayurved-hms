@@ -54,7 +54,7 @@ export const buildAdvanceReceiptHTML = (advance) => {
     .header { text-align: center; border-bottom: 3px solid #0d9488; padding-bottom: 10px; margin-bottom: 14px; }
     .header h1 { color: #0d9488; font-size: 24px; margin: 6px 0 2px; }
     .header .tagline { color: #666; font-size: 13px; }
-    .badge { display: inline-block; background: #0d9488; color: #fff; padding: 4px 16px; border-radius: 20px; font-size: 13px; font-weight: bold; }
+    .badge { display: inline-block; border: 2px solid #0d9488; color: #000; padding: 4px 16px; border-radius: 20px; font-size: 13px; font-weight: bold; }
     .top { display: flex; justify-content: space-between; margin: 14px 0; font-size: 14px; }
     .top b { color: #0d9488; }
     table.details { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
