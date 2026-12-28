@@ -144,6 +144,9 @@ export const whatsappApiEnabled = import.meta.env.VITE_WHATSAPP_API_ENABLED === 
 // template approved and VITE_WHATSAPP_DOCTOR_SCHEDULE_ENABLED=true set in Vercel.
 export const doctorScheduleEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_DOCTOR_SCHEDULE_ENABLED === 'true';
 
+// The same for therapists (7:00 AM notices use WHATSAPP_THERAPIST_SCHEDULE_ENABLED).
+export const therapistScheduleEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_THERAPIST_SCHEDULE_ENABLED === 'true';
+
 // The invoice-copy (PDF) option is shown only after the invoice_copy template is
 // approved and VITE_WHATSAPP_INVOICE_PDF_ENABLED=true is set in Vercel.
 export const invoicePdfEnabled = whatsappApiEnabled && import.meta.env.VITE_WHATSAPP_INVOICE_PDF_ENABLED === 'true';

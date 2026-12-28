@@ -37,18 +37,18 @@ export const dailyListTemplateBody = (size) => [
 
 const MAX_PARAM = 900; // WhatsApp allows 1024 characters in a variable
 
-const dateLabel = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
+export const dateLabel = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
 });
-const shortDate = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
+export const shortDate = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
   day: 'numeric', month: 'short', timeZone: 'UTC',
 });
-const timeLabel = (time) => {
+export const timeLabel = (time) => {
   const m = toMinutes(time);
   return m === null ? 'time not set' : fmtClock(m);
 };
 // A variable may not contain line breaks, tabs or 4+ spaces in a row.
-const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+export const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 export const isAppointmentOfDoctor = (apt, doctor) => {
   if (apt.doctorId && doctor.id && apt.doctorId === doctor.id) return true;
@@ -72,7 +72,7 @@ export const cleanPatientName = (p) => oneLine(p)
   .trim();
 
 // One line per appointment: the time slot in bold (WhatsApp *bold*), then the patient.
-const sessionText = (a) => {
+export const sessionText = (a) => {
   const start = toMinutes(a.time);
   const when = start === null ? 'Time not set' : spanLabel(start, start + durationOf(a));
   return `*${when}* - ${cleanPatientName(a.patient) || 'Patient'}`;
@@ -83,23 +83,19 @@ export const doctorDay = (appointments, doctor, date) => appointments
   .filter(a => a.date === date && a.status !== 'cancelled' && isAppointmentOfDoctor(a, doctor))
   .sort((a, b) => (toMinutes(a.time) ?? Infinity) - (toMinutes(b.time) ?? Infinity));
 
-// The 7:00 AM message. Returns null when the doctor has nothing booked that day.
-// With { perLine: true } the appointments go one per variable (see DAILY_LIST_SIZES).
-export const buildDoctorDailyTemplate = (doctor, date, appointments, { perLine = false } = {}) => {
-  const day = doctorDay(appointments, doctor, date);
-  if (day.length === 0) return null;
-  const lines = day.map(sessionText);
+// The 7:00 AM message from its ready-made lines; null when there are none. With
+// { perLine: true } the lines go one per variable (see DAILY_LIST_SIZES).
+export const buildDailyTemplate = (name, date, lines, { perLine = false, noun = 'appointment' } = {}) => {
+  if (lines.length === 0) return null;
+  const total = `${lines.length} ${noun}${lines.length === 1 ? '' : 's'}`;
   if (perLine) {
     const top = DAILY_LIST_SIZES[DAILY_LIST_SIZES.length - 1];
     const slots = lines.length <= top ? lines : [...lines.slice(0, top - 1), `+${lines.length - (top - 1)} more - see the Scheduling page`];
     const size = DAILY_LIST_SIZES.find(n => n >= slots.length);
     return {
       name: `doctor_daily_schedule_${size}`,
-      params: [
-        withDrPrefix(doctor.name), dateLabel(date), `${day.length} appointment${day.length === 1 ? '' : 's'}`,
-        ...slots, ...Array(size - slots.length).fill('-'),
-      ],
-      count: day.length,
+      params: [name, dateLabel(date), total, ...slots, ...Array(size - slots.length).fill('-')],
+      count: lines.length,
     };
   }
   let list = lines.join(' | ');
@@ -108,12 +104,11 @@ export const buildDoctorDailyTemplate = (doctor, date, appointments, { perLine =
     while (shown > 1 && `${lines.slice(0, shown).join(' | ')} | +${lines.length - shown} more`.length > MAX_PARAM) shown -= 1;
     list = `${lines.slice(0, shown).join(' | ')} | +${lines.length - shown} more - see the Scheduling page`;
   }
-  return {
-    name: DOCTOR_SCHEDULE_TEMPLATES.daily.name,
-    params: [withDrPrefix(doctor.name), dateLabel(date), `${day.length} appointment${day.length === 1 ? '' : 's'}`, list],
-    count: day.length,
-  };
+  return { name: DOCTOR_SCHEDULE_TEMPLATES.daily.name, params: [name, dateLabel(date), total, list], count: lines.length };
 };
+
+export const buildDoctorDailyTemplate = (doctor, date, appointments, { perLine = false } = {}) =>
+  buildDailyTemplate(withDrPrefix(doctor.name), date, doctorDay(appointments, doctor, date).map(sessionText), { perLine });
 
 // The notice when an appointment is added or moved. `kind` is 'new', 'rescheduled'
 // or 'reassigned' (taken off this doctor); `before` is the earlier version of a moved one.
