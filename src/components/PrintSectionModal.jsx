@@ -1,14 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Printer, FileStack } from 'lucide-react';
 
 // Lets the user choose to print the whole case sheet or just one section/tab of it.
 // Clicking any row prints immediately — no separate confirm step.
-const PrintSectionModal = ({ title = 'Print', sections = [], onPrint, onClose }) => {
+// With `paperSizes`, the chosen size is passed to onPrint as well.
+const PrintSectionModal = ({ title = 'Print', sections = [], paperSizes, onPrint, onClose }) => {
+  const [paper, setPaper] = useState(paperSizes?.[0]);
   const handlePick = (sectionId) => {
     // Close first so the picker doesn't stay stuck open if the print window
     // itself fails to open (e.g. a popup blocker).
     onClose();
-    onPrint(sectionId);
+    onPrint(sectionId, paper);
   };
 
   return (
@@ -22,6 +24,17 @@ const PrintSectionModal = ({ title = 'Print', sections = [], onPrint, onClose })
         </div>
 
         <div className="p-4 space-y-2">
+          {paperSizes && (
+            <div className="flex items-center gap-2 text-xs text-gray-500">
+              Paper size:
+              {paperSizes.map(size => (
+                <button key={size} type="button" onClick={() => setPaper(size)} aria-pressed={paper === size}
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${paper === size ? 'bg-teal-600 border-teal-600 text-white' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                  {size}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-xs text-gray-500 mb-1">Choose what to print:</p>
 
           <button

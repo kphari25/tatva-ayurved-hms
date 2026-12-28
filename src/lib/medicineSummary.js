@@ -19,21 +19,19 @@ export const summarizeMedicineItems = (items = []) =>
 // Log, IP Vitals & Daily Log) so every printout shows medicines the same
 // way. Returns '' when there's nothing structured to show, so callers can
 // fall back to an older flattened-text field.
-export const buildMedicineItemsTableHTML = (items = []) => {
+export const buildMedicineItemsTableHTML = (items = [], { hideEmptyColumns = false } = {}) => {
   const rows = (items || []).filter(i => i.item_name);
   if (rows.length === 0) return '';
+  const columns = [['Medicine', 'item_name'], ['Dose', 'dose'], ['Frequency', 'frequency'], ['Instructions', 'instructions'], ['Days', 'days']]
+    .filter(([, key]) => !hideEmptyColumns || rows.some(item => String(item[key] ?? '').trim()));
   const rowsHTML = rows.map((item, i) => `
     <tr>
       <td>${i + 1}</td>
-      <td>${esc(item.item_name)}</td>
-      <td>${esc(item.dose)}</td>
-      <td>${esc(item.frequency)}</td>
-      <td>${esc(item.instructions)}</td>
-      <td>${esc(item.days)}</td>
+      ${columns.map(([, key]) => `<td>${esc(item[key])}</td>`).join('')}
     </tr>
   `).join('');
   return `<table class="med-table">
-    <thead><tr><th>#</th><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Instructions</th><th>Days</th></tr></thead>
+    <thead><tr><th>#</th>${columns.map(([label]) => `<th>${label}</th>`).join('')}</tr></thead>
     <tbody>${rowsHTML}</tbody>
   </table>`;
 };

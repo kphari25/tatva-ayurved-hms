@@ -14,7 +14,7 @@ import { useWritingCheck } from './useWritingCheck';
 import { useDictation } from './useDictation';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
 import InvestigationAttachments from './InvestigationAttachments';
-import { summarizeMedicineItems, buildMedicineItemsTableHTML } from '../lib/medicineSummary';
+import { summarizeMedicineItems } from '../lib/medicineSummary';
 import { escapeFields } from '../lib/escapeHtml';
 import { loadDoctors } from '../lib/staff';
 import { handleContainerEnter, focusFirstField } from '../lib/formKeyNav';
@@ -25,7 +25,7 @@ import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { buildFollowUpPrintHTML } from '../lib/followUps';
-import { withoutPrices } from '../lib/treatmentHistory';
+import { buildVisitLogHTML, VISIT_LOG_CSS, A5_CSS } from '../lib/visitLogPrint';
 
 const PRINT_SECTIONS = [
   { id: 'assessment', label: 'Initial Assessment' },
@@ -209,7 +209,7 @@ const fmtTime12h = (t) => {
 };
 
 // ── Print HTML generator ────────────────────────────────────────────────
-const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId = 'all', rawDoctorInfo = {}) => {
+const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId = 'all', rawDoctorInfo = {}, paper = 'A4') => {
   // Every user-entered field is escaped once here, so text like "<L4/L5>"
   // prints as typed and can't inject markup or script into the print window.
   const patient = escapeFields(rawPatient);
@@ -222,16 +222,6 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
   const address = [patient?.address, patient?.city, patient?.state, patient?.pincode].filter(Boolean).join(', ');
 
   const row2 = (l1, v1, l2, v2) => `<tr><td><strong>${l1}</strong></td><td>${v1 || ''}</td><td><strong>${l2}</strong></td><td>${v2 || ''}</td></tr>`;
-
-  const visitRows = visitNotes.map(v => `<tr>
-      <td>${fmtDate(v.date)}${v.time ? `<br>${fmtTime12h(v.time)}` : ''}</td>
-      <td>${v.clinical_findings || ''}</td>
-      <td>${buildMedicineItemsTableHTML(v.medicine_items) || v.medication_notes || ''}</td>
-      <td>${withoutPrices(v.treatment_notes || v.medicines_procedures)}</td>
-      <td>${v.pain_intensity_score || ''}</td>
-      <td>${fmtDate(v.next_followup_date)}</td>
-      <td>${v.signed_by || ''}</td>
-    </tr>`).join('');
 
   const sectionLabel = PRINT_SECTIONS.find(s => s.id === sectionId)?.label;
   const titleText = sectionLabel ? `OP INITIAL ASSESSMENT — ${sectionLabel.toUpperCase()}` : 'OP INITIAL ASSESSMENT';
@@ -347,10 +337,7 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
 
   const visitsHTML = `
 <div class="section-title">Medication, Treatment &amp; Re-Assessment Log</div>
-<table class="grid">
-  <thead><tr><th style="width:80px;">Date</th><th>Clinical Findings</th><th>Medication</th><th>Treatment</th><th style="width:60px;">Pain Score</th><th style="width:90px;">Next Follow-up</th><th>Signed By</th></tr></thead>
-  <tbody>${visitRows || '<tr><td colspan="7" style="text-align:center;color:#888;">No records</td></tr>'}</tbody>
-</table>`;
+${buildVisitLogHTML(visitNotes, { fmtDate, fmtTime: fmtTime12h, paper })}`;
 
   const availableSections = { assessment: assessmentHTML, history: historyHTML, visits: visitsHTML, followup: buildFollowUpPrintHTML(rawForm.follow_ups) };
   const orderedKeys = ['assessment', 'history', 'visits', 'followup'];
@@ -358,6 +345,10 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
   const bodyHTML = selectedKeys
     .map((k, i) => (i > 0 ? '<div class="page-break"></div>' : '') + availableSections[k])
     .join('\n');
+
+  // Printing only the Visit Log: just the patient details that were filled in.
+  const logOnly = sectionId === 'visits';
+  const infoRow = (label, value) => (logOnly && !value ? '' : `<div class="info-row"><span class="info-label">${label}:</span> ${value}</div>`);
 
   return `<!DOCTYPE html>
 <html>
@@ -396,6 +387,7 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
     table.med-table th, table.med-table td { border: 1px solid #ccc; padding: 2px 4px; text-align: left; }
     table.med-table th { background: #f5f5f5; font-weight: 600; }
 
+${VISIT_LOG_CSS}
     /* Signature block follows the content and is kept whole on one page.
        It used to be position:fixed in print, which repeats it on every page
        of a multi-page case sheet and paints it (white background) over the
@@ -405,6 +397,7 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
     .sig-line { border-top: 1px solid #000; width: 180px; margin-top: 40px; margin-left: auto; margin-bottom: 4px; }
     .sig-block .doctor-name { font-weight: bold; font-size: 11px; }
     .sig-block .reg { font-size: 9px; color: #555; }
+    ${paper === 'A5' ? A5_CSS : ''}
   </style>
 </head>
 <body>
@@ -428,23 +421,23 @@ const buildOPCaseSheetPrintHTML = (rawPatient, rawForm, rawVisitNotes, sectionId
 
 <div class="info-grid">
   <div class="info-left">
-    <div class="info-row"><span class="info-label">Name of Patient:</span> ${patientName}</div>
-    <div class="info-row"><span class="info-label">Age / Sex:</span> ${age} / ${gender}</div>
-    <div class="info-row"><span class="info-label">Address:</span> ${address}</div>
-    <div class="info-row"><span class="info-label">S/D/W/o:</span> ${form.s_d_w_o}</div>
-    <div class="info-row"><span class="info-label">Informant:</span> ${form.informant}</div>
-    <div class="info-row"><span class="info-label">Occupation:</span> ${form.occupation}</div>
-    <div class="info-row"><span class="info-label">Religion:</span> ${form.religion}</div>
-    <div class="info-row"><span class="info-label">Marital Status:</span> ${form.marital_status}</div>
-    <div class="info-row"><span class="info-label">Socio-Economic Status:</span> ${form.socio_economic_status}</div>
+    ${infoRow('Name of Patient', patientName)}
+    ${infoRow('Age / Sex', [age, gender].filter(Boolean).join(' / '))}
+    ${infoRow('Address', address)}
+    ${infoRow('S/D/W/o', form.s_d_w_o)}
+    ${infoRow('Informant', form.informant)}
+    ${infoRow('Occupation', form.occupation)}
+    ${infoRow('Religion', form.religion)}
+    ${infoRow('Marital Status', form.marital_status)}
+    ${infoRow('Socio-Economic Status', form.socio_economic_status)}
   </div>
   <div class="info-right">
-    <div class="info-row"><span class="info-label">MRD No:</span> ${patient?.mrd_number || ''}</div>
-    <div class="info-row"><span class="info-label">Phone:</span> ${patient?.phone || ''}</div>
-    <div class="info-row"><span class="info-label">Department:</span> ${form.department}</div>
-    <div class="info-row"><span class="info-label">Physician:</span> ${form.physician}${doctorInfo.designation ? ` (${doctorInfo.designation})` : ''}</div>
-    <div class="info-row"><span class="info-label">Date:</span> ${fmtDate(form.case_date)}</div>
-    <div class="info-row"><span class="info-label">Time:</span> ${form.admission_time ? fmtTime12h(form.admission_time) : ''}</div>
+    ${infoRow('MRD No', patient?.mrd_number || '')}
+    ${infoRow('Phone', patient?.phone || '')}
+    ${infoRow('Department', form.department)}
+    ${infoRow('Physician', `${form.physician || ''}${doctorInfo.designation ? ` (${doctorInfo.designation})` : ''}`)}
+    ${infoRow('Date', fmtDate(form.case_date))}
+    ${infoRow('Time', form.admission_time ? fmtTime12h(form.admission_time) : '')}
   </div>
 </div>
 
@@ -785,7 +778,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
     followUps: form.follow_ups, setSheet: setForm, syncUsage: syncUsageSafely, usageSource: 'op_follow_up',
   });
 
-  const handlePrint = (sectionId = 'all') => {
+  const handlePrint = (sectionId = 'all', paper = 'A4') => {
     const matchedDoctor = doctors.find(d => d.name === form.physician);
     const doctorInfo = matchedDoctor ? {
       name: form.physician.replace(/^Dr\.?\s*/i, ''),
@@ -793,7 +786,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
       designation: matchedDoctor.designation || '',
       registrationNumber: matchedDoctor.isDoctor ? (matchedDoctor.registrationNumber || '') : '',
     } : {};
-    const html = buildOPCaseSheetPrintHTML(patient, form, visitNotes, sectionId, doctorInfo);
+    const html = buildOPCaseSheetPrintHTML(patient, form, visitNotes, sectionId, doctorInfo, paper);
     const win = window.open('', '_blank');
     if (!win) { alert('Please allow pop-ups for this site to print.'); return; }
     win.document.write(html);
@@ -1251,6 +1244,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
         <PrintSectionModal
           title="Print OP Case Sheet"
           sections={PRINT_SECTIONS}
+          paperSizes={['A4', 'A5']}
           onPrint={handlePrint}
           onClose={() => setShowPrintOptions(false)}
         />
