@@ -5,7 +5,7 @@ import { X, Printer, FileStack } from 'lucide-react';
 // Clicking any row prints immediately — no separate confirm step.
 // With `paperSizes`, the chosen size is passed to onPrint as well.
 const PrintSectionModal = ({ title = 'Print', sections = [], paperSizes, onPrint, onClose }) => {
-  const [paper, setPaper] = useState(paperSizes?.[0]);
+  const [paper, setPaper] = useState(paperSizes?.[0].id);
   const handlePick = (sectionId) => {
     // Close first so the picker doesn't stay stuck open if the print window
     // itself fails to open (e.g. a popup blocker).
@@ -27,10 +27,10 @@ const PrintSectionModal = ({ title = 'Print', sections = [], paperSizes, onPrint
           {paperSizes && (
             <div className="flex items-center gap-2 text-xs text-gray-500">
               Paper size:
-              {paperSizes.map(size => (
-                <button key={size} type="button" onClick={() => setPaper(size)} aria-pressed={paper === size}
-                  className={`px-3 py-1.5 rounded-lg border font-semibold ${paper === size ? 'bg-teal-600 border-teal-600 text-white' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-                  {size}
+              {paperSizes.map(({ id, label }) => (
+                <button key={id} type="button" onClick={() => setPaper(id)} aria-pressed={paper === id}
+                  className={`px-3 py-1.5 rounded-lg border font-semibold ${paper === id ? 'bg-teal-600 border-teal-600 text-white' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                  {label}
                 </button>
               ))}
             </div>

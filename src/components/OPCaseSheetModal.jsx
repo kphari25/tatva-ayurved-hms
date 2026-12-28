@@ -397,6 +397,7 @@ ${VISIT_LOG_CSS}
     .sig-line { border-top: 1px solid #000; width: 180px; margin-top: 40px; margin-left: auto; margin-bottom: 4px; }
     .sig-block .doctor-name { font-weight: bold; font-size: 11px; }
     .sig-block .reg { font-size: 9px; color: #555; }
+    ${logOnly ? '.info-row { font-size: 12px; margin-bottom: 6px; }' : ''}
     ${paper === 'A5' ? A5_CSS : ''}
   </style>
 </head>
@@ -1244,7 +1245,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
         <PrintSectionModal
           title="Print OP Case Sheet"
           sections={PRINT_SECTIONS}
-          paperSizes={['A4', 'A5']}
+          paperSizes={[{ id: 'A4', label: 'A4 portrait' }, { id: 'A5', label: 'A5 landscape' }]}
           onPrint={handlePrint}
           onClose={() => setShowPrintOptions(false)}
         />
