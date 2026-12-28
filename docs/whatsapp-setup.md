@@ -168,6 +168,11 @@ Have a good day.
 
 Switching on: `WHATSAPP_DOCTOR_SCHEDULE_ENABLED=true` turns the 7 AM job on (needs `CRON_SECRET` too); `WHATSAPP_DOCTOR_SCHEDULE_LIST=true` switches it to the per-line templates once all four are approved. Test with `/api/cron-doctor-schedule?dry=1` and the same `Authorization: Bearer <CRON_SECRET>` header, which shows each doctor's message without sending.
 
+### Therapist schedules
+Therapists get the same 7:00 AM message and the same new / moved notices, using the **same templates** as the doctors (their wording names no role). The number comes from the therapist's HR & Payroll record (matched to their login by name), or else from their login.
+
+Switching on: `WHATSAPP_THERAPIST_SCHEDULE_ENABLED=true` for the 7 AM message, `VITE_WHATSAPP_THERAPIST_SCHEDULE_ENABLED=true` for the new / moved notices (needs automatic mode), then redeploy. Scheduling → therapist schedule → **Send** works without either, through the one-click chat.
+
 ### Rules Meta enforced (learned the hard way)
 - A template **cannot start or end with a variable** (a closing sentence after the last variable fixes it).
 - Wording like "welcome" / "thank you for choosing" gets re-classed as **Marketing** (and a rejected template can't be edited — create a new one under a new name).

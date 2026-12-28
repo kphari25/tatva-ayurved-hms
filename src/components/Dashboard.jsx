@@ -17,6 +17,7 @@ import SessionPlanner from './SessionPlanner';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
 import { useLeaveCheck } from '../lib/leave';
+import { notifyTherapistsOfChange } from '../lib/therapistScheduleNotify';
 import LeaveWarning from './LeaveWarning';
 import { bookingsOf, minutesOfDay, therapistIdsOf } from '../lib/therapyAvailability';
 import DurationSelect from './DurationSelect';
@@ -1252,6 +1253,15 @@ const Dashboard = () => {
     return leadRef.id;
   };
 
+  // Tells therapists of new or moved sessions, without holding up the save.
+  const tellTherapists = (before, bookings) => {
+    Promise.all(bookings.map((b, i) => notifyTherapistsOfChange({
+      before: i === 0 ? before : null,
+      after: { ...b, status: before?.status, therapy_room: b.therapyRoom },
+      today: toDateStr(new Date()),
+    }))).then(notes => { const text = notes.filter(Boolean).join(' '); if (text) alert(text); });
+  };
+
   // `bookings` is one entry per day; an edit always has exactly one.
   const saveAppointment = async (bookings) => {
     const formData = bookings[0];
@@ -1329,6 +1339,8 @@ const Dashboard = () => {
           }
         }
       }
+
+      tellTherapists(editingAppointment, bookings);
 
       // One message per day; the patient's come first, then the doctor's.
       if (formData.sendWhatsApp && formData.phone) {
@@ -1453,6 +1465,7 @@ const Dashboard = () => {
           }
         }
       }
+      tellTherapists(null, bookings.map(b => ({ ...b, patient: patientName })));
       if (fields.sendDoctorWhatsApp) {
         bookings.forEach(booking => sendDoctorNotice(fields.doctorId, fields.doctorName, patientName, p.mrd_number || p.patient_number || '', booking));
       }

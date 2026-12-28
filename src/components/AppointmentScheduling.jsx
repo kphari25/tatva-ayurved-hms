@@ -17,6 +17,7 @@ import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
 import TherapistScheduleMessageModal from './TherapistScheduleMessageModal';
 import { notifyDoctorsOfChange } from '../lib/doctorScheduleNotify';
+import { notifyTherapistsOfChange } from '../lib/therapistScheduleNotify';
 import AppointmentDeletionLog from './AppointmentDeletionLog';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
@@ -875,12 +876,10 @@ const AppointmentScheduling = ({ isAdmin }) => {
       }
       // Doctors are told of a new or moved appointment; this runs alongside, not before, the save finishing.
       const stored = editingAppointment;
-      Promise.all(bookings.map((b, i) => notifyDoctorsOfChange({
-        before: i === 0 ? stored : null,
-        after: toPayload(b),
-        doctors,
-        today: todayISO(),
-      }))).then(notes => setDoctorNotice(notes.filter(Boolean).join(' ')));
+      Promise.all(bookings.flatMap((b, i) => {
+        const change = { before: i === 0 ? stored : null, after: toPayload(b), today: todayISO() };
+        return [notifyDoctorsOfChange({ ...change, doctors }), notifyTherapistsOfChange(change)];
+      })).then(notes => setDoctorNotice(notes.filter(Boolean).join(' ')));
       setShowModal(false);
       setEditingAppointment(null);
       await loadAllAppointments();
