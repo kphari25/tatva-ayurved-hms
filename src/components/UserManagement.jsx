@@ -76,6 +76,7 @@ const MODULES = {
   // otherwise only see their own appointments/admissions (see Dashboard.jsx's
   // isDoctorView). Tick it on one doctor to show them every doctor's.
   'all-appointments': { label: 'View All Appointments', icon: Calendar, description: "Doctors: see every doctor's appointments and admissions on the Dashboard, not just their own" },
+  leave: { label: 'Leave & PTO', icon: Calendar, description: 'Record employee leave; bookings warn when someone is away' },
   'room-management': { label: 'Room Management', icon: BedDouble, description: 'Floor plan view of IP rooms and current occupancy' },
   leads: { label: 'Lead Management', icon: ClipboardList, description: 'Track and manage patient leads' },
   inventory: { label: 'Inventory', icon: Package, description: 'Medicine inventory and stock management' },
@@ -106,7 +107,7 @@ const DEFAULT_PERMISSIONS = {
   system_admin: Object.keys(MODULES), // All modules
   doctor: ['dashboard', 'patients', 'scheduling', 'room-management', 'prescriptions', 'packages', 'treatment-charges', 'discharge', 'ai-assist'],
   therapist: ['dashboard', 'patients', 'scheduling', 'room-management', 'treatment-charges'],
-  front_office: ['dashboard', 'patients', 'scheduling', 'room-management', 'leads', 'invoices', 'expenses', 'packages', 'treatment-charges', 'discharge', 'mess-management', 'reports'],
+  front_office: ['dashboard', 'patients', 'scheduling', 'leave', 'room-management', 'leads', 'invoices', 'expenses', 'packages', 'treatment-charges', 'discharge', 'mess-management', 'reports'],
   store_admin: ['dashboard', 'inventory', 'purchase', 'expenses', 'reports'],
   kitchen_staff: ['dashboard', 'mess-management', 'mess-expense', 'diet-module'],
   accountant: ['dashboard', 'accounts', 'invoices', 'expenses', 'profit-loss', 'financials', 'cash-bank-book', 'analytics', 'purchase', 'treatment-charges', 'reports']

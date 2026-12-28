@@ -18,6 +18,8 @@ import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { defaultDurationFor, isTherapyType, fmtClock } from '../lib/appointmentDuration';
 import { THERAPY_SLOT_STARTS, clockValue } from '../lib/therapyAvailability';
 import { getOccupiedRooms, applyReservedRoomOnAdmission } from '../lib/roomAvailability';
+import { useLeaveCheck } from '../lib/leave';
+import LeaveWarning from './LeaveWarning';
 import DischargeSummaryModal from './DischargeSummaryModal';
 import IPDailyProgressModal from './IPDailyProgressModal';
 import IPCaseSheetModal from './IPCaseSheetModal';
@@ -84,6 +86,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
   const [showAppointmentModal, setShowAppointmentModal] = useState(false);
   const [appointmentPatient, setAppointmentPatient] = useState(null);
   const [doctors, setDoctors] = useState([]);
+  const leave = useLeaveCheck();
   const [apptSaving, setApptSaving] = useState(false);
   // Per recipient: null | 'sent' | 'failed' | 'ready' (waiting for the one-click Open WhatsApp), plus the message to open
   const [apptWAStatus, setApptWAStatus] = useState({ patient: null, doctor: null });
@@ -184,6 +187,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
       alert('Please fill in the Called-in Date and Time.');
       return;
     }
+    if (!leave.confirmBooking([{ date: apptForm.date, doctorId: apptForm.doctor_id, doctorName: apptForm.doctor_name }])) return;
     setApptSaving(true);
     try {
       const patientDisplayName = `${appointmentPatient.first_name} ${appointmentPatient.last_name}`;
@@ -1204,6 +1208,8 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                       </div>
                     </div>
                   </div>
+
+                  <LeaveWarning warnings={leave.warningsFor([{ date: apptForm.date, doctorId: apptForm.doctor_id, doctorName: apptForm.doctor_name }])} />
 
                   {/* Called-in Date & Time */}
                   <div className="grid grid-cols-2 gap-4">

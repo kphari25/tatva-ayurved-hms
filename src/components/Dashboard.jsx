@@ -16,6 +16,8 @@ import PatientRegistrationNew from './PatientRegistrationNew';
 import SessionPlanner from './SessionPlanner';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
+import { useLeaveCheck } from '../lib/leave';
+import LeaveWarning from './LeaveWarning';
 import { bookingsOf, minutesOfDay, therapistIdsOf } from '../lib/therapyAvailability';
 import DurationSelect from './DurationSelect';
 import { durationOf, fmtClock } from '../lib/appointmentDuration';
@@ -163,6 +165,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
   const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   // Date, time, therapists and room are kept per day by the planner.
   const planner = useSessionPlanner(() => [formData]);
+  const leave = useLeaveCheck();
   const base = { ...formData, patient_id: appointment?.patient_id };
 
   useEffect(() => {
@@ -263,6 +266,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
       setError(problem);
       return;
     }
+    if (!leave.confirmBooking(bookings)) return;
     onSave(bookings);
   };
 
@@ -374,6 +378,8 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               ))}
             </select>
           </div>
+
+          <LeaveWarning warnings={leave.warningsFor(planner.sessions.map(session => ({ ...base, ...session })))} />
           <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
           <SessionPlanner
             planner={planner}
@@ -463,6 +469,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
   const isIP = fields.type === 'IP' || patient?.patient_type === 'IP';
   const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim();
   const planner = useSessionPlanner(() => initialFields?.sessions || [{ date: toDateStr(new Date()) }]);
+  const leave = useLeaveCheck();
   const base = { ...fields, patient: patientName, patient_id: patient?.firebaseId || patient?.id };
 
   useEffect(() => {
@@ -495,6 +502,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
       setError(problem);
       return;
     }
+    if (!leave.confirmBooking(bookings)) return;
     onConfirm(bookings);
   };
 
@@ -566,6 +574,8 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               ))}
             </select>
           </div>
+
+          <LeaveWarning warnings={leave.warningsFor(planner.sessions.map(session => ({ ...base, ...session })))} />
           <DurationSelect value={fields.duration_minutes} type={fields.type} onChange={(m) => setFields(f => ({ ...f, duration_minutes: m }))} />
           <SessionPlanner
             planner={planner}

@@ -11,6 +11,8 @@ import SessionPlanner from './SessionPlanner';
 import DurationSelect from './DurationSelect';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
 import { createAppointments } from '../lib/createAppointments';
+import { useLeaveCheck } from '../lib/leave';
+import LeaveWarning from './LeaveWarning';
 import TherapistLiveBoard from './TherapistLiveBoard';
 import TodayAppointmentsModal from './TodayAppointmentsModal';
 import TherapistScheduleMessageModal from './TherapistScheduleMessageModal';
@@ -88,6 +90,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
   const isIP = formData.type === 'IP' || linkedPatient?.patient_type === 'IP';
   // Date, time, therapists and room are kept per day by the planner.
   const planner = useSessionPlanner(() => [{ ...formData, date: formData.date || todayISO() }]);
+  const leave = useLeaveCheck();
 
   useEffect(() => {
     if (!isIP) return;
@@ -157,6 +160,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
       setError(problem);
       return;
     }
+    if (!leave.confirmBooking(bookings)) return;
     onSave(bookings);
   };
 
@@ -279,6 +283,8 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
               ))}
             </select>
           </div>
+
+          <LeaveWarning warnings={leave.warningsFor(planner.sessions.map(session => ({ ...formData, ...session })))} />
 
           <DurationSelect value={formData.duration_minutes} type={formData.type} onChange={(m) => setFormData(f => ({ ...f, duration_minutes: m }))} />
           <SessionPlanner

@@ -14,6 +14,8 @@ import SalaryPayDialog from './SalaryPayDialog';
 import {
   collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy
 } from 'firebase/firestore';
+import { appointmentsToReschedule, loadPeople, saveLeaveRecord } from '../lib/leave';
+import { LeaveFormModal, RescheduleModal } from './LeaveDialogs';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const TABS = [
@@ -28,7 +30,6 @@ const TABS = [
 const DEPARTMENTS = ['Front Office', 'Therapy', 'Medical', 'Pharmacy', 'Kitchen', 'Administration', 'Housekeeping', 'Accounts'];
 const ROLES       = ['Doctor', 'Therapist', 'Front Desk', 'Pharmacist', 'Kitchen Staff', 'Administrator', 'Housekeeper', 'Accountant', 'Nurse'];
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
-const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Maternity Leave', 'Paternity Leave', 'Compensatory Off', 'Loss of Pay'];
 const LEAVE_STATUS_STYLES = {
   pending:  'bg-yellow-100 text-yellow-700',
   approved: 'bg-green-100 text-green-700',
@@ -394,70 +395,6 @@ const Row = ({ label, val, neg, bold, note }) => (
   </div>
 );
 
-// ─── Leave Request Modal ───────────────────────────────────────────────────────
-const LeaveModal = ({ employees, onClose, onSave, existing }) => {
-  const [form, setForm] = useState(existing || {
-    employeeId: '',
-    leaveType: '',
-    fromDate: todayStr(),
-    toDate: todayStr(),
-    reason: '',
-    status: 'pending',
-  });
-  const [saving, setSaving] = useState(false);
-
-  const days = form.fromDate && form.toDate
-    ? Math.max(1, Math.round((new Date(form.toDate) - new Date(form.fromDate)) / 86400000) + 1)
-    : 0;
-
-  const handleSave = async () => {
-    if (!form.employeeId || !form.leaveType || !form.fromDate || !form.toDate) {
-      alert('All fields are required.'); return;
-    }
-    setSaving(true);
-    try { await onSave({ ...form, days }); onClose(); }
-    catch (e) { alert('Error: ' + e.message); }
-    finally { setSaving(false); }
-  };
-
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-        <div className="bg-gradient-to-r from-green-600 to-teal-600 text-white px-6 py-4 rounded-t-2xl flex items-center justify-between">
-          <h3 className="font-bold">{existing ? 'Edit Leave' : 'Apply / Record Leave'}</h3>
-          <button onClick={onClose}><X className="w-5 h-5" /></button>
-        </div>
-        <div className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Employee</label>
-            <select value={form.employeeId} onChange={e => setForm({ ...form, employeeId: e.target.value })}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-400">
-              <option value="">Select employee…</option>
-              {employees.map(e => <option key={e.id} value={e.id}>{e.name} ({e.employeeId})</option>)}
-            </select>
-          </div>
-          <SelectField label="Leave Type" value={form.leaveType} onChange={v => setForm({ ...form, leaveType: v })} options={LEAVE_TYPES} />
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="From Date" value={form.fromDate} onChange={v => setForm({ ...form, fromDate: v })} type="date" />
-            <Field label="To Date" value={form.toDate} onChange={v => setForm({ ...form, toDate: v })} type="date" />
-          </div>
-          {days > 0 && <p className="text-sm text-green-700 font-semibold">{days} day{days > 1 ? 's' : ''} of leave</p>}
-          <Field label="Reason" value={form.reason} onChange={v => setForm({ ...form, reason: v })} />
-          <SelectField label="Status" value={form.status} onChange={v => setForm({ ...form, status: v })}
-            options={['pending', 'approved', 'rejected']} />
-        </div>
-        <div className="px-6 pb-6 flex justify-end gap-3">
-          <button onClick={onClose} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-semibold">Cancel</button>
-          <button onClick={handleSave} disabled={saving}
-            className="px-4 py-2 bg-gradient-to-r from-green-600 to-teal-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 const HRPayrollModule = ({ userRole, currentUser }) => {
   const [tab, setTab] = useState('employees');
@@ -472,6 +409,8 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
   const [editEmp, setEditEmp] = useState(null);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [editLeave, setEditLeave] = useState(null);
+  const [leaveNotice, setLeaveNotice] = useState(null);
+  const [people, setPeople] = useState([]);
   const [showSalary, setShowSalary] = useState({});
 
   // Payroll run state
@@ -480,6 +419,7 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
 
   useEffect(() => {
     loadAll();
+    loadPeople().then(setPeople).catch(e => console.error('Error loading staff list:', e));
   }, []);
 
   const loadAll = async () => {
@@ -524,14 +464,16 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
   };
 
   const saveLeave = async (form) => {
-    const data = { ...form, updatedAt: new Date().toISOString() };
-    if (editLeave?.id) {
-      await updateDoc(doc(db, 'hr_leaves', editLeave.id), data);
-      setLeaves(prev => prev.map(l => l.id === editLeave.id ? { ...data, id: editLeave.id } : l));
-    } else {
-      data.createdAt = new Date().toISOString();
-      const ref = await addDoc(collection(db, 'hr_leaves'), data);
-      setLeaves(prev => [...prev, { ...data, id: ref.id }]);
+    const saved = await saveLeaveRecord(form, editLeave?.id);
+    setLeaves(prev => editLeave?.id ? prev.map(l => l.id === saved.id ? saved : l) : [...prev, saved]);
+    setShowLeaveModal(false);
+    setEditLeave(null);
+    try {
+      const appointments = await appointmentsToReschedule(saved, people);
+      if (appointments.length) setLeaveNotice({ leave: saved, name: saved.employeeName, appointments });
+    } catch (e) {
+      console.error('Error checking appointments for this leave:', e);
+      alert('Leave saved, but the appointments could not be checked. Please look in Scheduling.');
     }
   };
 
@@ -887,7 +829,7 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
                       const emp = employees.find(e => e.id === l.employeeId);
                       return (
                         <tr key={l.id} className="hover:bg-gray-50">
-                          <td className="px-4 py-3 font-medium">{emp?.name || '—'}</td>
+                          <td className="px-4 py-3 font-medium">{emp?.name || l.employeeName || '—'}</td>
                           <td className="px-4 py-3 text-gray-600">{l.leaveType}</td>
                           <td className="px-4 py-3 text-gray-600">{l.fromDate}</td>
                           <td className="px-4 py-3 text-gray-600">{l.toDate}</td>
@@ -1036,13 +978,14 @@ const HRPayrollModule = ({ userRole, currentUser }) => {
         />
       )}
       {showLeaveModal && (
-        <LeaveModal
-          employees={employees}
+        <LeaveFormModal
+          people={people}
           existing={editLeave}
           onClose={() => { setShowLeaveModal(false); setEditLeave(null); }}
           onSave={saveLeave}
         />
       )}
+      {leaveNotice && <RescheduleModal {...leaveNotice} onClose={() => setLeaveNotice(null)} />}
 
       {payingSalary && (
         <SalaryPayDialog

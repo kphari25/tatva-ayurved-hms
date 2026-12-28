@@ -13,6 +13,8 @@ import { buildMedicineItemsTableHTML } from '../lib/medicineSummary';
 import { fitToPageCss, fitToPageScript } from '../lib/printFit';
 import { escapeDeep } from '../lib/escapeHtml';
 import { withoutPrices } from '../lib/treatmentHistory';
+import { useLeaveCheck } from '../lib/leave';
+import LeaveWarning from './LeaveWarning';
 
 const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -623,6 +625,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
     return f;
   });
   const [saving, setSaving] = useState(false);
+  const leave = useLeaveCheck();
   const [useLetterhead, setUseLetterhead] = useState(false);
   const [printPageSize, setPrintPageSize] = useState('A4');
   // Print preview — in-page iframe printed via its own contentWindow,
@@ -1076,7 +1079,9 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
         '✅ Discharge summary saved!' +
         (appointmentAction === 'created' ? '\n📅 Follow-up appointment created in Scheduling.' : '') +
         (appointmentAction === 'updated' ? '\n📅 Follow-up appointment updated in Scheduling.' : '') +
-        (appointmentAction === 'removed' ? '\n📅 Follow-up date cleared — the appointment in Scheduling was removed.' : '')
+        (appointmentAction === 'removed' ? '\n📅 Follow-up date cleared — the appointment in Scheduling was removed.' : '') +
+        leave.warningsFor([{ date: form.next_review_date, doctorName: form.doctor_in_charge }])
+          .map(w => `\n⚠️ ${w} Please reschedule the follow-up.`).join('')
       );
       if (onSave) onSave();
     } catch (e) {
@@ -1633,6 +1638,7 @@ const DischargeSummaryModal = ({ patient, existingSummary, onClose, onSave, onVi
                     <div className="text-3xl">📅</div>
                   </div>
                 )}
+                <LeaveWarning warnings={leave.warningsFor([{ date: form.next_review_date, doctorName: form.doctor_in_charge }])} />
                 {form.next_review_date && (
                   <p className="text-xs text-teal-700 bg-teal-100 rounded-lg px-3 py-2">
                     ✅ When you save this discharge summary, a follow-up appointment will automatically appear in the <strong>Scheduling</strong> section.
