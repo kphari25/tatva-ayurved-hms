@@ -25,7 +25,7 @@ import TreatmentHistoryButton from './TreatmentHistoryButton';
 import { FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { buildFollowUpPrintHTML } from '../lib/followUps';
-import { buildVisitLogHTML, VISIT_LOG_CSS, A5_CSS } from '../lib/visitLogPrint';
+import { buildVisitLogHTML, VISIT_LOG_CSS, PAPER_CSS } from '../lib/visitLogPrint';
 
 const PRINT_SECTIONS = [
   { id: 'assessment', label: 'Initial Assessment' },
@@ -398,7 +398,7 @@ ${VISIT_LOG_CSS}
     .sig-block .doctor-name { font-weight: bold; font-size: 11px; }
     .sig-block .reg { font-size: 9px; color: #555; }
     ${logOnly ? '.info-row { font-size: 12px; margin-bottom: 6px; }' : ''}
-    ${paper === 'A5' ? A5_CSS : ''}
+    ${PAPER_CSS[paper]}
   </style>
 </head>
 <body>
@@ -1245,7 +1245,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
         <PrintSectionModal
           title="Print OP Case Sheet"
           sections={PRINT_SECTIONS}
-          paperSizes={[{ id: 'A4', label: 'A4 portrait' }, { id: 'A5', label: 'A5 landscape' }]}
+          paperSizes={[{ id: 'A4', label: 'A4 portrait' }, { id: 'A5', label: 'A5 portrait' }, { id: 'A5L', label: 'A5 landscape' }]}
           onPrint={handlePrint}
           onClose={() => setShowPrintOptions(false)}
         />

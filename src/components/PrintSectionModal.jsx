@@ -25,7 +25,7 @@ const PrintSectionModal = ({ title = 'Print', sections = [], paperSizes, onPrint
 
         <div className="p-4 space-y-2">
           {paperSizes && (
-            <div className="flex items-center gap-2 text-xs text-gray-500">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
               Paper size:
               {paperSizes.map(({ id, label }) => (
                 <button key={id} type="button" onClick={() => setPaper(id)} aria-pressed={paper === id}
