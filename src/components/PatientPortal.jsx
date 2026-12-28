@@ -15,7 +15,7 @@ import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { fetchLatestDischargeSummary } from '../lib/dischargeSummary';
 import { addDaysToDateString, formatDateOnly } from '../lib/formatDate';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
-import { defaultDurationFor, isTherapyType, fmtClock } from '../lib/appointmentDuration';
+import { DURATION_OPTIONS, defaultDurationFor, isTherapyType, fmtClock, fmtSpan } from '../lib/appointmentDuration';
 import { THERAPY_SLOT_STARTS, clockValue } from '../lib/therapyAvailability';
 import { getOccupiedRooms, applyReservedRoomOnAdmission } from '../lib/roomAvailability';
 import { useLeaveCheck } from '../lib/leave';
@@ -1263,18 +1263,13 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">Duration (min)</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Duration</label>
                       <select
                         value={apptForm.duration_minutes}
                         onChange={e => setApptForm(f => ({ ...f, duration_minutes: Number(e.target.value) }))}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none"
                       >
-                        <option value={15}>15 min</option>
-                        <option value={30}>30 min</option>
-                        <option value={45}>45 min</option>
-                        <option value={60}>1 hour</option>
-                        <option value={90}>1.5 hours</option>
-                        <option value={120}>2 hours</option>
+                        {DURATION_OPTIONS.map(m => <option key={m} value={m}>{fmtSpan(m)}</option>)}
                       </select>
                     </div>
                   </div>

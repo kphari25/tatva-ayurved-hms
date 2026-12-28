@@ -8,6 +8,8 @@ import { verifySessionToken } from './_lib/session.js';
 const CATEGORIES = [
   'other', 'electricity', 'mess', 'medicine_purchase', 'utilities', 'maintenance',
   'supplies', 'equipment', 'grocery', 'rent', 'misc', 'salary', 'marketing',
+  'gas', 'vegetables', 'internet', 'telephone', 'water_charges', 'waste_management', 'stationery',
+  'treatment_expense', 'conveyance', 'treatment_incentive', 'digital_marketing', 'advertisement', 'computer_equipment',
 ];
 
 const EXTRACTION_PROMPT = `You are reading a bill, receipt or invoice from a store/vendor that an Ayurveda hospital paid for. Call the record_expense tool with the data printed on it.
@@ -16,7 +18,7 @@ Rules:
 - total_amount: the final amount payable (grand total including tax), as a plain number — no currency symbols, no commas. Use 0 if you cannot read it.
 - bill_date: the bill/invoice date in YYYY-MM-DD format; use "" if it is not printed or not legible.
 - vendor_name and invoice_number: exactly as printed; use "" if not present.
-- category: pick the closest of the allowed values for what was bought (e.g. rice, vegetables, oil = grocery; light bill = electricity; stationery, cleaning items = supplies; repairs = maintenance). Use "other" if unsure.
+- category: pick the closest of the allowed values for what was bought (e.g. rice, oil = grocery; fresh vegetables = vegetables; light bill = electricity; cooking gas cylinder = gas; paper, pens = stationery; cleaning items = supplies; biomedical waste (IMAGE) = waste_management; computers, printers = computer_equipment; repairs = maintenance). Use "other" if unsure.
 - payment_mode: only if the bill states how it was paid (cash, card, upi, bank, cheque); otherwise "".
 - items: the main line items (description and line amount). Skip subtotal / tax / total rows. Use at most 15 items; if there are more, include the largest ones.
 - summary: one short line describing the purchase, e.g. "Vegetables and groceries from Sree Stores".

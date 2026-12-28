@@ -2,12 +2,15 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { IndianRupee, TrendingUp, TrendingDown, Calendar, Download, RefreshCw, ChevronDown, ChevronRight } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { categoryLabel, paymentModeLabel } from '../lib/expenses';
+import { EXPENSE_CATEGORIES, categoryLabel, paymentModeLabel } from '../lib/expenses';
 import { profitLossLines, linesBetween, profitLossTotals, dayKey } from '../lib/accounts';
 import { live } from '../lib/payments';
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import * as XLSX from 'xlsx';
 import { getPLStartDate, setPLStartDate } from '../lib/appSettings';
+
+// Categories added after the statement's fixed lines; each gets a line of its own.
+const EXTRA_COLORS = ['#0ea5e9', '#65a30d', '#8b5cf6', '#d946ef', '#0891b2', '#b45309', '#64748b', '#be123c', '#0f766e', '#a16207', '#4f46e5', '#db2777', '#475569'];
 
 const ProfitLoss = ({ isAdmin = false }) => {
   const [loading, setLoading] = useState(true);
@@ -44,6 +47,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
     suppliesExpense: 0,
     equipmentExpense: 0,
     groceryExpense: 0,
+    extraExpenses: [],
     miscExpense: 0,
     otherExpense: 0,
     totalExpenses: 0,
@@ -242,9 +246,14 @@ const ProfitLoss = ({ isAdmin = false }) => {
       const equipmentExpense = by.equipment || 0;
       const groceryExpense = by.grocery || 0;
       const otherExpense = by.other || 0;
+      const extraCategories = EXPENSE_CATEGORIES.filter(c => !NAMED.includes(c.value) && c.value !== 'medicine_purchase');
+      const extraExpenses = extraCategories
+        .map((c, i) => ({ name: c.label, value: by[c.value] || 0, color: EXTRA_COLORS[i % EXTRA_COLORS.length] }))
+        .filter(item => item.value !== 0);
+      const ownLine = [...NAMED, ...extraCategories.map(c => c.value)];
       // Anything without a line of its own is shown under Miscellaneous.
       const miscExpense = (by.misc || 0)
-        + Object.entries(by).filter(([c]) => !NAMED.includes(c)).reduce((s, [, v]) => s + v, 0);
+        + Object.entries(by).filter(([c]) => !ownLine.includes(c)).reduce((s, [, v]) => s + v, 0);
 
       // Calculate totals
       const totalRevenue = totals.totalIncome;
@@ -269,6 +278,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         { name: 'Maintenance', value: maintenanceExpense, color: '#f97316' },
         { name: 'Marketing', value: marketingExpense, color: '#06b6d4' },
         { name: 'Grocery', value: groceryExpense, color: '#22c55e' },
+        ...extraExpenses,
         { name: 'Miscellaneous', value: miscExpense, color: '#84cc16' }
       ].filter(item => item.value > 0);
 
@@ -289,6 +299,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         suppliesExpense,
         equipmentExpense,
         groceryExpense,
+        extraExpenses,
         miscExpense,
         otherExpense,
         totalExpenses,
@@ -338,6 +349,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
       { Category: '', Description: 'Equipment', Amount: plData.equipmentExpense },
       { Category: '', Description: 'Grocery', Amount: plData.groceryExpense },
       { Category: '', Description: 'Marketing', Amount: plData.marketingExpense },
+      ...plData.extraExpenses.map(e => ({ Category: '', Description: e.name, Amount: e.value })),
       { Category: '', Description: 'Miscellaneous', Amount: plData.miscExpense },
       { Category: '', Description: 'Other', Amount: plData.otherExpense },
       { Category: '', Description: 'Total Expenses', Amount: plData.totalExpenses },
@@ -660,6 +672,12 @@ const ProfitLoss = ({ isAdmin = false }) => {
                     <span className="font-semibold text-gray-900">₹{plData.marketingExpense.toLocaleString()}</span>
                   </div>
                 )}
+                {plData.extraExpenses.map(e => (
+                  <div key={e.name} className="flex justify-between">
+                    <span className="text-gray-700">{e.name}</span>
+                    <span className="font-semibold text-gray-900">₹{e.value.toLocaleString()}</span>
+                  </div>
+                ))}
                 {plData.miscExpense > 0 && (
                   <div className="flex justify-between">
                     <span className="text-gray-700">Miscellaneous</span>

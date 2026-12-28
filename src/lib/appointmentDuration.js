@@ -2,7 +2,7 @@
 // `duration_minutes`. Older ones have no duration, so fall back by type:
 // therapy sessions run longer than consultations / follow-ups.
 export const SESSION_MINUTES = 60; // one therapy session: 1 hour
-export const DURATION_OPTIONS = [15, 30, 45, SESSION_MINUTES, 90, 120, 180];
+export const DURATION_OPTIONS = [15, 30, 45, SESSION_MINUTES, 90, 120, 180, 240, 300, 360, 420, 480];
 
 // Anything that isn't a consultation or follow-up is a therapy session.
 export const isTherapyType = (type) => !/consult|follow/i.test(type || '');
