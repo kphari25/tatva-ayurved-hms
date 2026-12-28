@@ -16,6 +16,19 @@ export const EXPENSE_CATEGORIES = [
   { value: 'misc', label: 'Misc' },
   { value: 'salary', label: 'Salary' },
   { value: 'marketing', label: 'Marketing' },
+  { value: 'gas', label: 'Gas' },
+  { value: 'vegetables', label: 'Vegetables' },
+  { value: 'internet', label: 'Internet' },
+  { value: 'telephone', label: 'Telephone' },
+  { value: 'water_charges', label: 'Water Charges' },
+  { value: 'waste_management', label: 'Image (Waste Management)' },
+  { value: 'stationery', label: 'Stationery' },
+  { value: 'treatment_expense', label: 'Treatment Expense' },
+  { value: 'conveyance', label: 'Conveyance' },
+  { value: 'treatment_incentive', label: 'Treatment Incentive' },
+  { value: 'digital_marketing', label: 'Digital Marketing' },
+  { value: 'advertisement', label: 'Advertisement' },
+  { value: 'computer_equipment', label: 'Computer Equipment' },
 ];
 
 export const PAYMENT_MODES = [
