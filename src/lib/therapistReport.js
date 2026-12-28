@@ -5,7 +5,7 @@ import { durationOf, toMinutes } from './appointmentDuration';
 import { actualTimes } from './sessionTimes';
 
 // Time outside these hours counts as extra hours.
-export const DUTY_START = 8 * 60;
+export const DUTY_START = 7 * 60;
 export const DUTY_END = 17 * 60;
 
 const therapistsOf = (a) => {

@@ -24,11 +24,11 @@ const exportExcel = (rows, fileLabel) => {
   const add = (name, data) => XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(data), name);
   add('Summary', rows.map(t => ({
     Therapist: t.name, 'Days Worked': t.daysWorked, Therapies: t.count, 'Therapy Hours': hours(t.minutes),
-    'Extra Hours before 8 AM': hours(t.before), 'Extra Hours after 5 PM': hours(t.after), 'Total Extra Hours': hours(t.extra),
+    'Extra Hours before 7 AM': hours(t.before), 'Extra Hours after 5 PM': hours(t.after), 'Total Extra Hours': hours(t.extra),
   })));
   add('Daily', rows.flatMap(t => t.days.map(d => ({
     Therapist: t.name, Date: d.date, Therapies: d.count, 'Start Time': fmtClock(d.start), 'End Time': fmtClock(d.end),
-    'Therapy Hours': hours(d.minutes), 'Extra Hours before 8 AM': hours(d.before),
+    'Therapy Hours': hours(d.minutes), 'Extra Hours before 7 AM': hours(d.before),
     'Extra Hours after 5 PM': hours(d.after), 'Total Extra Hours': hours(d.extra),
   }))));
   add('Sessions', rows.flatMap(t => t.days.flatMap(d => d.sessions.map(s => ({
@@ -109,7 +109,7 @@ const TherapistDetail = ({ therapist, subtitle, onClose, onExport }) => (
             <thead className="bg-gray-50 border-b sticky top-0">
               <tr>
                 <Th left>Date</Th><Th>Therapies</Th><Th>Start</Th><Th>End</Th><Th>Therapy Time</Th>
-                <Th>Before 8 AM</Th><Th>After 5 PM</Th><Th>Extra Hours</Th>
+                <Th>Before 7 AM</Th><Th>After 5 PM</Th><Th>Extra Hours</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -147,7 +147,7 @@ const TherapistReport = ({ appointments, therapists, range }) => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-gray-500 max-w-3xl">
           Therapies from {period}, taken from appointments with a therapist assigned. Times are those recorded with Start and End
-          on the Live board, or the booked time and duration if not recorded; cancelled and unfinished sessions are left out. Extra hours are session time before 8:00 AM or after 5:00 PM.
+          on the Live board, or the booked time and duration if not recorded; cancelled and unfinished sessions are left out. Extra hours are session time before 7:00 AM or after 5:00 PM.
         </p>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={completedOnly} onChange={e => setCompletedOnly(e.target.checked)} className="rounded border-gray-300" />
@@ -173,7 +173,7 @@ const TherapistReport = ({ appointments, therapists, range }) => {
               <thead className="bg-gray-50 border-b">
                 <tr>
                   <Th left>Therapist</Th><Th>Days Worked</Th><Th>Therapies</Th><Th>Therapy Time</Th>
-                  <Th>Before 8 AM</Th><Th>After 5 PM</Th><Th>Extra Hours</Th>
+                  <Th>Before 7 AM</Th><Th>After 5 PM</Th><Th>Extra Hours</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
