@@ -3,7 +3,7 @@ import {
   Home, Users, Package, FileText, Receipt, TrendingUp,
   Calendar, IndianRupee, UserCog, Database, LogOut,
   ShoppingCart, Utensils, BarChart3, Wallet, History, FileBarChart,
-  Menu, X, BedDouble, BookOpen
+  Menu, X, BedDouble, BookOpen, Palmtree
 } from 'lucide-react';
 import { db, auth } from './lib/firebase';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
@@ -42,6 +42,7 @@ import AppointmentScheduling from './components/AppointmentScheduling';
 import RoomManagement from './components/RoomManagement';
 import UserManagement, { getUserPermissions, hasModuleAccess } from './components/UserManagement';
 import HRPayrollModule from './components/HRPayrollModule';
+import LeaveManagement from './components/LeaveManagement';
 import UserActivityReport from './components/UserActivityReport';
 import Reports from './components/Reports';
 import DatabaseBackupRestore from './components/DatabaseBackupRestore';
@@ -394,6 +395,7 @@ function App() {
     { id: 'analytics', label: 'Analytics', icon: TrendingUp, moduleId: 'analytics' },
     { id: 'reports', label: 'Reports', icon: FileBarChart, moduleId: 'reports' },
     { id: 'scheduling', label: 'Scheduling', icon: Calendar, moduleId: 'scheduling' },
+    { id: 'leave', label: 'Leave & PTO', icon: Palmtree, moduleId: 'leave' },
     { id: 'room-management', label: 'Room Management', icon: BedDouble, moduleId: 'room-management' },
     
     // Kitchen Module Section
@@ -634,6 +636,7 @@ function App() {
 
         {currentView === 'scheduling' && <AppointmentScheduling isAdmin={isAdminRole} />}
 
+        {currentView === 'leave' && <LeaveManagement />}
         {currentView === 'room-management' && <RoomManagement />}
 
         {currentView === 'profit-loss' && <ProfitLoss isAdmin={isAdminRole} />}
