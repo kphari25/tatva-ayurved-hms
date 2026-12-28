@@ -34,17 +34,17 @@ export const buildInternalUsePrintHTML = (bill, pageSize = 'A4') => {
     .header { text-align: center; border-bottom: 3px solid #0d9488; padding-bottom: 14px; margin-bottom: 18px; }
     .header h1 { color: #0d9488; font-size: 28px; margin: 8px 0 4px; }
     .header .tagline { color: #666; font-size: 14px; }
-    .badge { display: inline-block; background: #0d9488; color: #fff; padding: 4px 16px; border-radius: 20px; font-size: 13px; font-weight: bold; }
+    .badge { display: inline-block; border: 2px solid #0d9488; color: #000; padding: 4px 16px; border-radius: 20px; font-size: 13px; font-weight: bold; }
     .info { display: flex; justify-content: space-between; margin: 14px 0 18px; }
     .info-block { font-size: 15px; line-height: 1.8; }
     .info-block b { color: #0d9488; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
-    th { background: #0d9488; color: #fff; padding: 8px 10px; text-align: left; font-size: 14px; }
+    th { background: #e6f7f4; color: #000; border-bottom: 2px solid #0d9488; padding: 8px 10px; text-align: left; font-size: 14px; }
     td { border: 1px solid #ddd; padding: 8px 10px; font-size: 14px; }
     tr:nth-child(even) td { background: #f0fdfa; }
     .totals { float: right; width: 280px; page-break-inside: avoid; }
     .totals table { margin: 0; }
-    .totals td { border: none; padding: 6px 8px; background: #0d9488 !important; color: #fff; font-size: 16px; font-weight: bold; }
+    .totals td { border: none; padding: 6px 8px; background: #e6f7f4 !important; color: #000; font-size: 16px; font-weight: bold; }
     .print-footer { flex-shrink: 0; margin-top: 40px; padding: 0 3mm; break-inside: avoid; page-break-inside: avoid; }
     .sig-block { text-align: right; margin-bottom: 18px; }
     .sig-line { border-top: 1px solid #000; width: 200px; margin-top: 40px; margin-left: auto; margin-bottom: 4px; }

@@ -189,14 +189,16 @@ export const buildInvoicePrintHTML = (data, pageSize = 'A4', orientation = 'port
     .info-box { flex: 1; }
     .info-box h3 { margin: 0 0 0.35em 0; color: #14b8a6; font-size: 1.1em; }
     .info-box p { margin: 0.2em 0; }
-    .badge { display: inline-block; padding: 0.3em 1em; background: #14b8a6; color: white; border-radius: 0.35em; font-weight: bold; }
+    .badge { display: inline-block; padding: 0.3em 1em; border: 0.12em solid #14b8a6; color: #000; border-radius: 0.35em; font-weight: bold; }
     table { width: 100%; border-collapse: collapse; margin: 0.7em 0; }
     th, td { border: 1px solid #ddd; padding: 0.4em 0.6em; text-align: left; }
     th:last-child, td:last-child { white-space: nowrap; }
-    th { background: #14b8a6; color: white; }
+    /* Black text: browsers leave backgrounds off the printout by default, which
+       turned white-on-teal headings pale grey on paper. */
+    th { background: #e6f7f4; color: #000; border-bottom: 2px solid #14b8a6; }
     .totals { float: right; width: 55%; margin-top: 0.6em; }
     .totals table { margin: 0; }
-    .totals .grand-total { background: #14b8a6; color: white; font-weight: bold; font-size: 1.2em; }
+    .totals .grand-total { background: #e6f7f4; color: #000; font-weight: bold; font-size: 1.2em; }
     .print-footer { flex-shrink: 0; margin-top: 1.5em; break-inside: avoid; page-break-inside: avoid; }
     .sig-block { text-align: right; margin-bottom: 0.8em; }
     .sig-block p { margin: 0; }

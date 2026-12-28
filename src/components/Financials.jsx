@@ -236,8 +236,8 @@ const Financials = ({ isAdmin = false }) => {
           h3 { color: #14b8a6; }
           table { width: 100%; border-collapse: collapse; margin: 20px 0; }
           th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
-          th { background: #14b8a6; color: white; }
-          .grand-total { background: #14b8a6; color: white; font-weight: bold; font-size: 16px; }
+          th { background: #e6f7f4; color: #000; border-bottom: 2px solid #14b8a6; }
+          .grand-total { background: #e6f7f4; color: #000; font-weight: bold; font-size: 16px; }
           .footer { margin-top: 50px; text-align: center; color: #666; font-size: 12px; }
           @media print { button { display: none; } }
         </style>
