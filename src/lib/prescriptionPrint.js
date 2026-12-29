@@ -70,8 +70,10 @@ const caseSheetSections = (caseSheet) => {
   return notes('Investigations', investigations) + notes('Procedures', caseSheet.procedure);
 };
 
+// `procedures` and `reviewDays` are optional sections: null leaves one off the
+// print, an empty string prints it blank to write in by hand.
 export const buildPrescriptionHTML = ({
-  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {}, procedures = '', caseSheet = null,
+  patient, patientName, entries, pageSize = 'A4', dischargeMedicines = [], dischargeDate = '', doctor = {}, procedures = null, reviewDays = null, caseSheet = null,
 }) => {
   const paper = PAPER[pageSize] || PAPER.A4;
   const widthMm = paper.w - 2 * paper.m;
@@ -100,10 +102,11 @@ export const buildPrescriptionHTML = ({
   const soft = (px) => `calc(${px}px * (1 + (var(--s, 1) - 1) * 0.5))`;
   const sized = (px) => `calc(${px}px * var(--s, 1))`;
 
-  const typedProcedures = String(procedures || '').trim();
-  // The blank write-in box is left out when the case sheet already supplies the
-  // procedures; anything typed in the window is always printed.
-  const showProcedureBox = !!typedProcedures || !String(caseSheet?.procedure || '').trim();
+  const typedProcedures = String(procedures ?? '').trim();
+  const typedReviewDays = String(reviewDays ?? '').trim();
+  const reviewText = typedReviewDays
+    ? `${esc(typedReviewDays)} ${typedReviewDays === '1' ? 'day' : 'days'}`
+    : '________ days';
 
   return `<!DOCTYPE html>
 <html>
@@ -187,10 +190,11 @@ export const buildPrescriptionHTML = ({
   <div class="section-title">Advised on Discharge${dischargeDate ? ` (${fmtDate(dischargeDate)})` : ''}</div>
   ${table(dischargeMedicines, false)}` : ''}
   ${caseSheetSections(caseSheet)}
-  ${showProcedureBox ? `<div class="procedures">
+  ${procedures !== null ? `<div class="procedures">
     <div class="section-title" style="margin-top:0;">Procedures Advised</div>
     <div class="box">${esc(typedProcedures)}</div>
   </div>` : ''}
+  ${reviewDays !== null ? `<div class="section-title review">Review after: ${reviewText}</div>` : ''}
   </div>
 
   <div class="print-footer">

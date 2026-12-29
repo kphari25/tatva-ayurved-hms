@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Printer, Pill } from 'lucide-react';
+import { X, Printer, Pill, Plus } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import PrintSectionModal from './PrintSectionModal';
@@ -31,10 +31,12 @@ const PrescriptionModal = ({ patient, onClose }) => {
   const [doctorDesignation, setDoctorDesignation] = useState('');
   const [doctorRegistrationNumber, setDoctorRegistrationNumber] = useState('');
   const [printPageSize, setPrintPageSize] = useState('A4');
-  // Procedures the doctor decides on after examining the patient. Printed in
-  // their own box; left empty, the box prints blank to write in by hand. Not
-  // stored, so it applies to the prescriptions printed while this window is open.
-  const [procedures, setProcedures] = useState('');
+  // Optional sections, printed only once added: procedures the doctor decides on
+  // after examining the patient, and when to come for review. null = not added;
+  // added but left empty, it prints blank to write in by hand. Not stored, so
+  // they apply to the prescriptions printed while this window is open.
+  const [procedures, setProcedures] = useState(null);
+  const [reviewDays, setReviewDays] = useState(null);
   // IP only: investigations & procedure from the IP Case Sheet, printed when
   // ticked. null = no case sheet saved (or it could not be read).
   const [caseSheet, setCaseSheet] = useState(null);
@@ -150,7 +152,7 @@ const PrescriptionModal = ({ patient, onClose }) => {
     const sigRegistration = attendingInfo ? (attendingInfo.registrationNumber || '') : (printedIsAssigned ? doctorRegistrationNumber : '');
 
     return buildPrescriptionHTML({
-      patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate, procedures,
+      patient, patientName, entries, pageSize, dischargeMedicines, dischargeDate, procedures, reviewDays,
       caseSheet: includeCaseSheet && hasCaseSheetDetails ? caseSheet : null,
       doctor: { name: attendingDoctor, designation: sigDesignation, registration: sigRegistration },
     });
@@ -276,17 +278,56 @@ const PrescriptionModal = ({ patient, onClose }) => {
             </div>
           )}
 
-          <div className="mb-4">
-            <label className="block text-sm font-semibold text-gray-700 mb-1" htmlFor="rx-procedures">Procedures Advised</label>
-            <textarea
-              id="rx-procedures"
-              rows={3}
-              value={procedures}
-              onChange={e => setProcedures(e.target.value)}
-              placeholder="Procedures to be done after examining the patient. Leave empty to print a blank box to write in."
-              className="w-full border border-gray-300 rounded-lg p-2 text-sm"
-            />
-          </div>
+          {(procedures === null || reviewDays === null) && (
+            <div className="mb-4 flex flex-wrap gap-2">
+              {procedures === null && (
+                <button type="button" onClick={() => setProcedures('')} className="flex items-center gap-1 px-3 py-1.5 border border-dashed border-teal-400 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-50">
+                  <Plus className="w-4 h-4" /> Procedures Advised
+                </button>
+              )}
+              {reviewDays === null && (
+                <button type="button" onClick={() => setReviewDays('')} className="flex items-center gap-1 px-3 py-1.5 border border-dashed border-teal-400 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-50">
+                  <Plus className="w-4 h-4" /> Review After
+                </button>
+              )}
+            </div>
+          )}
+
+          {procedures !== null && (
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-sm font-semibold text-gray-700" htmlFor="rx-procedures">Procedures Advised</label>
+                <button type="button" onClick={() => setProcedures(null)} className="text-xs text-red-600 hover:underline">Remove</button>
+              </div>
+              <textarea
+                id="rx-procedures"
+                rows={3}
+                value={procedures}
+                onChange={e => setProcedures(e.target.value)}
+                placeholder="Procedures to be done after examining the patient. Leave empty to print a blank box to write in."
+                className="w-full border border-gray-300 rounded-lg p-2 text-sm"
+              />
+            </div>
+          )}
+
+          {reviewDays !== null && (
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-sm font-semibold text-gray-700" htmlFor="rx-review">Review After (days)</label>
+                <button type="button" onClick={() => setReviewDays(null)} className="text-xs text-red-600 hover:underline">Remove</button>
+              </div>
+              <input
+                id="rx-review"
+                type="number"
+                min="1"
+                value={reviewDays}
+                onChange={e => setReviewDays(e.target.value)}
+                placeholder="e.g. 14"
+                className="w-32 border border-gray-300 rounded-lg p-2 text-sm"
+              />
+              <p className="text-xs text-gray-500 mt-1">Leave empty to print a blank to fill in by hand.</p>
+            </div>
+          )}
 
           {loading ? (
             <div className="text-center py-10 text-gray-400">Loading prescription…</div>
