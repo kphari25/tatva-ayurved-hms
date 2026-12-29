@@ -22,6 +22,7 @@ import { formatDateOnly, addDaysToDateString } from '../lib/formatDate';
 import { calculateBMI } from '../lib/bmi';
 import PrintSectionModal from './PrintSectionModal';
 import TreatmentHistoryButton from './TreatmentHistoryButton';
+import MedicinesUsedButton from './MedicinesUsedButton';
 import { FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { buildFollowUpPrintHTML } from '../lib/followUps';
@@ -1057,10 +1058,16 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
               {/* ── VISIT LOG ── */}
               {activeTab === 'visits' && (
                 <div className="space-y-5">
-                  <TreatmentHistoryButton
-                    patient={patient}
-                    beforeOpen={async () => (await Promise.all([visitAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
-                  />
+                  <div className="flex justify-end gap-2">
+                    <MedicinesUsedButton
+                      patient={patient}
+                      beforeOpen={async () => (await Promise.all([visitAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
+                    />
+                    <TreatmentHistoryButton
+                      patient={patient}
+                      beforeOpen={async () => (await Promise.all([visitAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
+                    />
+                  </div>
                   <div id="visit-entry-form" className={`border rounded-xl p-4 bg-gray-50 ${editingVisitId ? 'border-teal-400 ring-2 ring-teal-200' : 'border-gray-200'}`} ref={tabContainerRef} onKeyDown={e => handleContainerEnter(e)}>
                     <EntryFormHeader
                       title={editingVisitId ? `Editing Entry — ${fmtDate(visitForm.date)}${visitForm.time ? ` ${fmtTime12h(visitForm.time)}` : ''}` : 'Add Visit Entry'}

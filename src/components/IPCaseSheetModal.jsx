@@ -1137,7 +1137,10 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
               {activeTab === 'vitals' && (
                 <div className="space-y-5">
                   <div className="flex justify-end gap-2">
-                    <MedicinesUsedButton patient={patient} beforeOpen={dailyAutosave.flush} />
+                    <MedicinesUsedButton
+                      patient={patient}
+                      beforeOpen={async () => (await Promise.all([dailyAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}
+                    />
                     <TreatmentHistoryButton
                       patient={patient}
                       beforeOpen={async () => (await Promise.all([dailyAutosave.flush(), followUp.autosave.flush()])).every(Boolean)}

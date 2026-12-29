@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { buildMedicinesUsed, buildMedicinesUsedHTML } from '../lib/medicinesUsed';
+import { buildMedicineDays, buildMedicinesUsedHTML } from '../lib/medicinesUsed';
+import { loadPatientLog } from '../lib/patientLog';
 
-// Opens the list of medicines used during the IP treatment in a new window.
+// Opens the date-wise list of medicines in a new window.
 // `beforeOpen` saves anything still waiting to autosave; it resolves false if
 // that failed.
 const MedicinesUsedButton = ({ patient, beforeOpen }) => {
@@ -18,10 +17,10 @@ const MedicinesUsedButton = ({ patient, beforeOpen }) => {
     try {
       setBusy(true);
       const saved = beforeOpen ? await beforeOpen() : true;
-      const snap = await getDocs(query(collection(db, 'daily_progress'), where('patient_id', '==', patient?.id || patient?.firebaseId)));
+      const days = buildMedicineDays(await loadPatientLog(patient?.id || patient?.firebaseId));
       if (win.closed) return;
       win.document.open();
-      win.document.write(buildMedicinesUsedHTML(patient, buildMedicinesUsed(snap.docs.map(d => d.data()))));
+      win.document.write(buildMedicinesUsedHTML(patient, days));
       win.document.close();
       win.focus();
       if (!saved) win.alert('Your latest changes could not be saved, so they may be missing here.');
