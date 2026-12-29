@@ -10,7 +10,7 @@ import { createPendingIPPatient } from '../lib/pendingIPPatient';
 import { withDrPrefix } from '../lib/formatDoctorName';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
-import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
+import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey, currentRoomName } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import PatientRegistrationNew from './PatientRegistrationNew';
 import SessionPlanner from './SessionPlanner';
@@ -158,7 +158,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     therapistNames: appointment?.therapistNames || (appointment?.therapistName ? [appointment.therapistName] : []),
     roomNumber: appointment?.room_number || '',
     roomType: appointment?.room_type || '',
-    therapyRoom: appointment?.therapy_room || '',
+    therapyRoom: currentRoomName(appointment?.therapy_room),
     sendWhatsApp: false,
     sendDoctorWhatsApp: false,
   });

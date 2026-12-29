@@ -3,7 +3,7 @@
 // Management. Times are minutes after midnight on the appointment's date.
 import { SESSION_MINUTES, isTherapyType, durationOf, toMinutes, fmtClock } from './appointmentDuration.js';
 import { actualTimes } from './sessionTimes.js';
-import { THERAPY_ROOMS } from './rooms.js';
+import { THERAPY_ROOMS, currentRoomName, withCurrentRoom } from './rooms.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 export const localDate = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -30,7 +30,7 @@ export const occupiedSpan = (apt, now = new Date()) => {
 export const bookingsOf = (appointments, now = new Date()) => appointments
   .flatMap(a => {
     const span = occupiedSpan(a, now);
-    return span ? [{ ...a, ...span }] : [];
+    return span ? [{ ...withCurrentRoom(a), ...span }] : [];
   })
   .sort((a, b) => a.start - b.start);
 
@@ -89,7 +89,7 @@ export const bookingConflict = (fields, appointments, excludeId, now = new Date(
 export const sameSlot = (fields, original) => {
   if (!original) return false;
   const key = (a, room) => JSON.stringify([a.date, a.time, durationOf(a), [...therapistIdsOf(a)].sort(), room || '']);
-  return original.status !== 'cancelled' && key(fields, fields.therapyRoom) === key(original, original.therapy_room);
+  return original.status !== 'cancelled' && key(fields, fields.therapyRoom) === key(original, currentRoomName(original.therapy_room));
 };
 
 // Gaps with nothing booked between `from` and `to`.

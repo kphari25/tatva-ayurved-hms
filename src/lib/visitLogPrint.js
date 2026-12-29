@@ -42,6 +42,7 @@ const visitBlock = (v, { fmtDate, fmtTime, paper }) => {
     ${part('findings', 'Clinical findings', v.clinical_findings)}
     ${part('medicines', 'Medication', medicines || v.medication_notes)}
     ${part('treatment', 'Treatment', withoutPrices(v.treatment_notes || v.medicines_procedures))}
+    ${part('plan', 'Treatment plan / advice', v.treatment_plan)}
   </div>`;
 };
 

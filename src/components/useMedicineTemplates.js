@@ -4,7 +4,7 @@ import { db } from '../lib/firebase';
 import { loadDoctors } from '../lib/staff';
 import { findDoctorInfo } from '../lib/doctors';
 import { withDrPrefix } from '../lib/formatDoctorName';
-import { medicineKey, templateValues } from '../lib/medicineTemplates';
+import { medicineKey, templateNames, templateValues, uniqueNames } from '../lib/medicineTemplates';
 
 const COLLECTION = 'medicine_templates';
 
@@ -48,12 +48,17 @@ export const useMedicineTemplates = (sheetDoctorName) => {
     return [...byKey.values()];
   }, [currentUser, sheetDoctorName, doctorsList]);
 
-  const saveTemplate = async ({ id, itemName, values, doctor }) => {
+  // `itemNames` sets the medicines of the template. Without it (saving from a
+  // table row) a new template gets `itemName`, and an existing one keeps its own.
+  const saveTemplate = async ({ id, itemName, itemNames, values, doctor }) => {
+    const existing = id && templates.find(t => t.id === id);
+    const names = uniqueNames(itemNames || (existing ? templateNames(existing) : [itemName]));
     const data = {
       doctor_key: doctor.key,
       doctor_name: doctor.name,
-      medicine_key: medicineKey(itemName),
-      medicine_name: String(itemName).trim(),
+      medicine_names: names,
+      medicine_key: medicineKey(names[0]),
+      medicine_name: names[0],
       ...templateValues(values),
       updated_at: new Date().toISOString(),
       updated_by: currentUser.email || '',
