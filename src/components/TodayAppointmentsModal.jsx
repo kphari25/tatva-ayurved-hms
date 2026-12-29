@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Calendar } from 'lucide-react';
-import { useDayAppointments } from '../lib/useDayAppointments';
+import { useDayAppointments, useDaysAppointments } from '../lib/useDayAppointments';
+import WeekAppointmentsList from './WeekAppointmentsList';
 import { DAY_START, THERAPY_SLOT_STARTS, localDate, spanLabel, therapistIdsOf } from '../lib/therapyAvailability';
 import { SESSION_MINUTES, durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
 import { colorForAppointment } from '../lib/appointmentBuckets';
@@ -36,11 +37,23 @@ const toLanes = (items) => {
   return lanes;
 };
 
-// Today's appointments on one left-to-right timeline, a row per therapy room.
-// Clicking anywhere closes it. Stays up to date while open.
+const VIEWS = [['today', 'Today'], ['week', 'Next 7 days']];
+
+// Today and the six days after it.
+const weekFrom = (today) => {
+  const [y, m, d] = today.split('-').map(Number);
+  return Array.from({ length: 7 }, (_, i) => localDate(new Date(y, m - 1, d + i)));
+};
+
+// Today's appointments on one left-to-right timeline, a row per therapy room,
+// or the next seven days as a list. Clicking anywhere else than the view
+// buttons closes it. Stays up to date while open.
 const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
   const today = localDate();
   const { appointments, loaded } = useDayAppointments(today);
+  const [view, setView] = useState('today');
+  const week = view === 'week' ? weekFrom(today) : [];
+  const weekDay = useDaysAppointments(week);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -79,13 +92,28 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
       <div role="dialog" aria-modal="true" aria-labelledby="today-title" className="bg-white rounded-xl shadow-2xl w-full max-h-[calc(100vh-1.5rem)] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between gap-4 px-6 py-4 bg-blue-600 shrink-0">
           <div>
-            <h2 id="today-title" className="text-xl font-bold text-white">Today's Appointments</h2>
+            <h2 id="today-title" className="text-xl font-bold text-white">{view === 'week' ? 'Appointments for the next 7 days' : "Today's Appointments"}</h2>
             <p className="text-blue-100 text-sm">
               {new Date(`${today}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-              {loaded && ` · ${active} appointment${active === 1 ? '' : 's'}${cancelled ? ` · ${cancelled} cancelled` : ''}`}
+              {view === 'week'
+                ? ` to ${new Date(`${week[6]}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`
+                : loaded && ` · ${active} appointment${active === 1 ? '' : 's'}${cancelled ? ` · ${cancelled} cancelled` : ''}`}
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <div className="flex bg-blue-700 rounded-lg p-0.5" onClick={e => e.stopPropagation()}>
+              {VIEWS.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={view === id}
+                  onClick={() => setView(id)}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium cursor-pointer ${view === id ? 'bg-white text-blue-700' : 'text-blue-100 hover:bg-blue-600'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <span className="text-blue-100 text-sm">Click anywhere to close</span>
             <button aria-label="Close" className="p-1.5 rounded-lg text-white hover:bg-blue-500">
               <X className="w-6 h-6" />
@@ -93,7 +121,9 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
           </div>
         </div>
         <div className="overflow-auto min-h-0">
-          {!loaded ? (
+          {view === 'week' ? (
+            <WeekAppointmentsList dates={week} dayOf={weekDay} therapists={therapists} statusStyles={statusStyles} />
+          ) : !loaded ? (
             <p className="p-10 text-center text-gray-500">Loading…</p>
           ) : appointments.length === 0 ? (
             <div className="p-10 text-center text-gray-500">

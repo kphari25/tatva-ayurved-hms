@@ -121,6 +121,7 @@ const emptyVisitEntry = () => ({
   medicine_items: [],
   treatment_notes: '',
   treatment_items: [],
+  treatment_plan: '',
   pain_intensity_score: '',
   treatment_days: 1,
   signed_by: '',
@@ -130,7 +131,7 @@ const emptyVisitEntry = () => ({
 // Treatment Days alone don't count) — a blank form isn't kept as a draft.
 const visitHasContent = (f) => {
   if (!f) return false;
-  const text = ['time', 'clinical_findings', 'treatment_notes', 'pain_intensity_score', 'signed_by'];
+  const text = ['time', 'clinical_findings', 'treatment_notes', 'treatment_plan', 'pain_intensity_score', 'signed_by'];
   return text.some(k => String(f[k] ?? '').trim() !== '')
     || (f.treatment_items || []).length > 0
     || (f.medicine_items || []).some(m => m && (m.item_name || m.dose || m.frequency || m.instructions || m.days || m.ml_used));
@@ -745,6 +746,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
       medicine_items: entry.medicine_items || [],
       treatment_notes: entry.treatment_notes || '',
       treatment_items: entry.treatment_items || [],
+      treatment_plan: entry.treatment_plan || '',
       pain_intensity_score: entry.pain_intensity_score || '',
       treatment_days: 1,
       signed_by: entry.signed_by || '',
@@ -1137,6 +1139,13 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                         items={visitForm.treatment_items}
                         onRemove={(idx) => setVisitForm(p => ({ ...p, treatment_items: p.treatment_items.filter((_, i) => i !== idx) }))}
                       />
+                      <TextArea
+                        label="Treatment Plan / Advice"
+                        rows={3}
+                        placeholder="Plan of treatment and advice to the patient"
+                        value={visitForm.treatment_plan || ''}
+                        onChange={v => setVisitForm(p => ({ ...p, treatment_plan: v }))}
+                      />
                       <Field label="Signed By (Doctor)" value={visitForm.signed_by} onChange={v => setVisitForm(p => ({ ...p, signed_by: v }))} />
                     </div>
                     <div className="flex gap-2">
@@ -1210,6 +1219,12 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                               <div className="col-span-2">
                                 <p className="text-xs font-semibold text-gray-500 mb-0.5">Treatment Details</p>
                                 <p className="text-gray-800">{v.treatment_notes || v.medicines_procedures}</p>
+                              </div>
+                            )}
+                            {v.treatment_plan && (
+                              <div className="col-span-2">
+                                <p className="text-xs font-semibold text-gray-500 mb-0.5">Treatment Plan / Advice</p>
+                                <p className="text-gray-800 whitespace-pre-wrap">{v.treatment_plan}</p>
                               </div>
                             )}
                             {v.pain_intensity_score && (

@@ -5,7 +5,7 @@ import { db } from '../lib/firebase';
 import { APPOINTMENT_BUCKETS, bucketForAppointment, APPOINTMENT_TYPE_COLORS, APPOINTMENT_TYPE_OPTIONS } from '../lib/appointmentBuckets';
 import { createPendingIPPatient } from '../lib/pendingIPPatient';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
-import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
+import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey, currentRoomName } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
 import SessionPlanner from './SessionPlanner';
 import DurationSelect from './DurationSelect';
@@ -81,7 +81,7 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
           ...initialData,
           therapistIds: initialData.therapistIds || (initialData.therapistId ? [initialData.therapistId] : []),
           therapistNames: initialData.therapistNames || (initialData.therapistName ? [initialData.therapistName] : []),
-          therapyRoom: initialData.therapy_room || '',
+          therapyRoom: currentRoomName(initialData.therapy_room),
         }
       : { patient: '', time: '', type: '', date: todayISO(), called_in_date: toDateStr(new Date()), called_in_time: toTimeStr(new Date()), status: 'scheduled', therapistIds: [], therapistNames: [], doctorId: '', doctorName: '', patientId: '', room_number: '', room_type: '', therapyRoom: '' }
   );

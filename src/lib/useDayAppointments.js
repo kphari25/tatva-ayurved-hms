@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from './firebase';
+import { withCurrentRoom } from './rooms';
 
 // One date's appointments, kept live, plus a clock that ticks every 30 s so
 // "free now / busy now" stays current. `loaded` is false until that date's data
@@ -18,7 +19,7 @@ export const useDayAppointments = (date) => {
     if (!date) return undefined;
     return onSnapshot(
       query(collection(db, 'appointments'), where('date', '==', date)),
-      (snap) => setData({ date, appointments: snap.docs.map(d => ({ id: d.id, ...d.data() })) }),
+      (snap) => setData({ date, appointments: snap.docs.map(d => withCurrentRoom({ id: d.id, ...d.data() })) }),
       (err) => console.error('Error loading appointments for availability:', err)
     );
   }, [date]);
@@ -44,7 +45,7 @@ export const useDaysAppointments = (dates) => {
     const wanted = key.split(',');
     return onSnapshot(
       query(collection(db, 'appointments'), where('date', 'in', wanted)),
-      (snap) => setData({ dates: wanted, appointments: snap.docs.map(d => ({ id: d.id, ...d.data() })) }),
+      (snap) => setData({ dates: wanted, appointments: snap.docs.map(d => withCurrentRoom({ id: d.id, ...d.data() })) }),
       (err) => console.error('Error loading appointments for availability:', err)
     );
   }, [key]);

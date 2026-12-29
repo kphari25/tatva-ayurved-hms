@@ -25,12 +25,28 @@ export const templateSummary = (t) =>
     .filter(Boolean)
     .join(' · ');
 
-// This medicine's templates for the given doctors, in the doctors' order.
-export const templatesFor = (templates, itemName, doctorKeys) => {
-  const key = medicineKey(itemName);
-  if (!key) return [];
-  return doctorKeys.flatMap(dk => templates.filter(t => t.medicine_key === key && t.doctor_key === dk));
+// Names with blanks and repeats (however capitalised or spaced) left out.
+export const uniqueNames = (names) => {
+  const seen = new Map();
+  names.map(clean).forEach(name => {
+    const key = medicineKey(name);
+    if (key && !seen.has(key)) seen.set(key, name);
+  });
+  return [...seen.values()];
 };
+
+// The medicines a template covers. Templates saved before a template could
+// hold several have only `medicine_name`.
+export const templateNames = (t) => uniqueNames(t?.medicine_names?.length ? t.medicine_names : [t?.medicine_name]);
+
+export const templateCovers = (t, itemName) => {
+  const key = medicineKey(itemName);
+  return !!key && templateNames(t).some(n => medicineKey(n) === key);
+};
+
+// This medicine's templates for the given doctors, in the doctors' order.
+export const templatesFor = (templates, itemName, doctorKeys) =>
+  doctorKeys.flatMap(dk => templates.filter(t => t.doctor_key === dk && templateCovers(t, itemName)));
 
 // The template to fill in without asking: only when the first doctor who has any
 // for this medicine has exactly one. With several, the doctor picks.

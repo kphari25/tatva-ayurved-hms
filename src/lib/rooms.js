@@ -28,8 +28,16 @@ export const THERAPY_ROOMS = [
   { name: 'Therapy Room 2', floor: 'Ground Floor' },
   // Also open to consultations and follow-ups, not only therapy.
   { name: 'ER Room', floor: 'Ground Floor', anyType: true },
-  { name: 'Hari Vihar', floor: 'Ground Floor', anyType: true },
+  { name: 'Hari Vihar 1', floor: 'Ground Floor', anyType: true },
+  { name: 'Hari Vihar 2', floor: 'Ground Floor', anyType: true },
 ];
+
+// Appointments booked before Hari Vihar became two rooms count as Hari Vihar 1,
+// so they stay on the schedule and keep that room taken.
+const RENAMED_ROOMS = { 'Hari Vihar': 'Hari Vihar 1' };
+export const currentRoomName = (name) => RENAMED_ROOMS[name] || name || '';
+export const withCurrentRoom = (apt) =>
+  (apt?.therapy_room ? { ...apt, therapy_room: currentRoomName(apt.therapy_room) } : apt);
 
 export const getRoomInfo = (roomNumber) => ROOMS.find(r => r.number === String(roomNumber || ''));
 

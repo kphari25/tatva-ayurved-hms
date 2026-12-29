@@ -6,7 +6,7 @@ import { db } from '../lib/firebase';
 import { hasPack, liquidStockLabel, mlValue, sellPerMl } from '../lib/liquidUsage';
 import { medicineForm, nextInstructions } from '../lib/medicineInstructions';
 import InstructionsInput from './InstructionsInput';
-import { applyTemplate, autoTemplate, hasTemplateValues, removeTemplate, sameValues, templatesFor, templateSummary } from '../lib/medicineTemplates';
+import { applyTemplate, autoTemplate, hasTemplateValues, removeTemplate, sameValues, templateNames, templatesFor, templateSummary } from '../lib/medicineTemplates';
 import { useMedicineTemplates } from './useMedicineTemplates';
 import MedicineTemplatesDialog from './MedicineTemplatesDialog';
 
@@ -190,7 +190,7 @@ const MedicineTable = ({ items, onChange, label = 'Medication Details', trackUsa
         )}
         {canSave && (
           <span className="flex flex-wrap gap-x-3 mt-0.5">
-            {edited && <button type="button" onClick={() => saveRowAsTemplate(row, edited.id)} className={linkClass}>Update template</button>}
+            {edited && <button type="button" onClick={() => saveRowAsTemplate(row, edited.id)} className={linkClass}>Update template{templateNames(edited).length > 1 ? ` (all ${templateNames(edited).length} medicines)` : ''}</button>}
             <button type="button" onClick={() => saveRowAsTemplate(row)} className={linkClass} title={`Saved for ${doctors[0].name}`}>
               {edited ? 'Save as new' : 'Save as template'}
             </button>
