@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { X, Calendar } from 'lucide-react';
-import { useDayAppointments, useDaysAppointments } from '../lib/useDayAppointments';
-import WeekAppointmentsList from './WeekAppointmentsList';
+import { X, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useDayAppointments } from '../lib/useDayAppointments';
 import { DAY_START, THERAPY_SLOT_STARTS, localDate, spanLabel, therapistIdsOf } from '../lib/therapyAvailability';
 import { SESSION_MINUTES, durationOf, toMinutes, fmtClock } from '../lib/appointmentDuration';
 import { colorForAppointment } from '../lib/appointmentBuckets';
@@ -37,23 +36,18 @@ const toLanes = (items) => {
   return lanes;
 };
 
-const VIEWS = [['today', 'Today'], ['week', 'Next 7 days']];
+const DAYS_AHEAD = 7; // how far "Next" goes beyond today
+const NAV_BUTTON = 'flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium text-white hover:bg-blue-600 cursor-pointer disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent';
 
-// Today and the six days after it.
-const weekFrom = (today) => {
-  const [y, m, d] = today.split('-').map(Number);
-  return Array.from({ length: 7 }, (_, i) => localDate(new Date(y, m - 1, d + i)));
-};
-
-// Today's appointments on one left-to-right timeline, a row per therapy room,
-// or the next seven days as a list. Clicking anywhere else than the view
-// buttons closes it. Stays up to date while open.
+// One day's appointments on a left-to-right timeline, a row per therapy room.
+// Opens on today; Next and Previous step through the coming week. Clicking
+// anywhere else than those buttons closes it. Stays up to date while open.
 const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
-  const today = localDate();
-  const { appointments, loaded } = useDayAppointments(today);
-  const [view, setView] = useState('today');
-  const week = view === 'week' ? weekFrom(today) : [];
-  const weekDay = useDaysAppointments(week);
+  const [ahead, setAhead] = useState(0); // days after today
+  const now = new Date();
+  const date = localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead));
+  const isToday = ahead === 0;
+  const { appointments, loaded } = useDayAppointments(date);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -92,27 +86,21 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
       <div role="dialog" aria-modal="true" aria-labelledby="today-title" className="bg-white rounded-xl shadow-2xl w-full max-h-[calc(100vh-1.5rem)] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between gap-4 px-6 py-4 bg-blue-600 shrink-0">
           <div>
-            <h2 id="today-title" className="text-xl font-bold text-white">{view === 'week' ? 'Appointments for the next 7 days' : "Today's Appointments"}</h2>
+            <h2 id="today-title" className="text-xl font-bold text-white">{isToday ? "Today's Appointments" : 'Appointments'}</h2>
             <p className="text-blue-100 text-sm">
-              {new Date(`${today}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-              {view === 'week'
-                ? ` to ${new Date(`${week[6]}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`
-                : loaded && ` · ${active} appointment${active === 1 ? '' : 's'}${cancelled ? ` · ${cancelled} cancelled` : ''}`}
+              {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+              {loaded && ` · ${active} appointment${active === 1 ? '' : 's'}${cancelled ? ` · ${cancelled} cancelled` : ''}`}
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <div className="flex bg-blue-700 rounded-lg p-0.5" onClick={e => e.stopPropagation()}>
-              {VIEWS.map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={view === id}
-                  onClick={() => setView(id)}
-                  className={`px-3 py-1.5 rounded-md text-sm font-medium cursor-pointer ${view === id ? 'bg-white text-blue-700' : 'text-blue-100 hover:bg-blue-600'}`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex items-center bg-blue-700 rounded-lg p-0.5" onClick={e => e.stopPropagation()}>
+              <button type="button" onClick={() => setAhead(a => Math.max(0, a - 1))} disabled={isToday} className={NAV_BUTTON}>
+                <ChevronLeft className="w-4 h-4" /> Previous
+              </button>
+              <button type="button" onClick={() => setAhead(0)} disabled={isToday} className={NAV_BUTTON}>Today</button>
+              <button type="button" onClick={() => setAhead(a => Math.min(DAYS_AHEAD, a + 1))} disabled={ahead === DAYS_AHEAD} className={NAV_BUTTON}>
+                Next <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
             <span className="text-blue-100 text-sm">Click anywhere to close</span>
             <button aria-label="Close" className="p-1.5 rounded-lg text-white hover:bg-blue-500">
@@ -121,14 +109,12 @@ const TodayAppointmentsModal = ({ therapists, statusStyles, onClose }) => {
           </div>
         </div>
         <div className="overflow-auto min-h-0">
-          {view === 'week' ? (
-            <WeekAppointmentsList dates={week} dayOf={weekDay} therapists={therapists} statusStyles={statusStyles} />
-          ) : !loaded ? (
+          {!loaded ? (
             <p className="p-10 text-center text-gray-500">Loading…</p>
           ) : appointments.length === 0 ? (
             <div className="p-10 text-center text-gray-500">
               <Calendar className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-              <p>No appointments scheduled for today</p>
+              <p>No appointments scheduled for {isToday ? 'today' : 'this day'}</p>
             </div>
           ) : (
             <>
