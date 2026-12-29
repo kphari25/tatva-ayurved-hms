@@ -11,6 +11,7 @@ import { LogEntryFields, LogEntryDetails, FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { emptyFollowUp, entryHasContent, today, buildVitalsRows, buildTreatmentRows, buildFollowUpPrintHTML } from '../lib/followUps';
 import MedicinesUsedButton from './MedicinesUsedButton';
+import { newestFirst } from '../lib/newestFirst';
 import { syncEntryUsage, removeEntryUsage } from '../lib/liquidUsage';
 import PrintSectionModal from './PrintSectionModal';
 import { escapeFields } from '../lib/escapeHtml';
@@ -1213,7 +1214,7 @@ const IPCaseSheetModal = ({ patient, onClose, onViewDischargeSummary }) => {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {dailyProgress.map(e => (
+                      {newestFirst(dailyProgress).map(e => (
                         <div key={e.id} className={`border rounded-xl overflow-hidden ${editingDailyId === e.id ? 'border-teal-400 ring-1 ring-teal-200' : 'border-gray-200'}`}>
                           <div className="bg-gray-50 px-4 py-2 flex items-center justify-between">
                             <div className="flex items-center gap-2">

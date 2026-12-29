@@ -23,6 +23,7 @@ import { calculateBMI } from '../lib/bmi';
 import PrintSectionModal from './PrintSectionModal';
 import TreatmentHistoryButton from './TreatmentHistoryButton';
 import MedicinesUsedButton from './MedicinesUsedButton';
+import { newestFirst } from '../lib/newestFirst';
 import { FollowUpTab } from './caseSheetLog';
 import { useFollowUps } from './useFollowUps';
 import { buildFollowUpPrintHTML } from '../lib/followUps';
@@ -1171,7 +1172,7 @@ const OPCaseSheetModal = ({ patient, onClose }) => {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {visitNotes.map(v => (
+                      {newestFirst(visitNotes).map(v => (
                         <div key={v.id} className={`border rounded-xl overflow-hidden ${editingVisitId === v.id ? 'border-teal-400 ring-1 ring-teal-200' : 'border-gray-200'}`}>
                           <div className="bg-gray-50 px-4 py-2 flex items-center justify-between">
                             <div className="flex items-center gap-2">
