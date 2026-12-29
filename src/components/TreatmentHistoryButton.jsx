@@ -1,24 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 import { buildTreatmentDays, buildTreatmentHistoryHTML } from '../lib/treatmentHistory';
-
-// Read fresh from the database, so OP and IP entries both show whichever case
-// sheet the window is opened from.
-const loadEntries = async (patientId) => {
-  const logOf = async (name) => {
-    const snap = await getDocs(query(collection(db, name), where('patient_id', '==', patientId)));
-    return snap.docs.map(d => d.data());
-  };
-  const [opVisits, ipDaily, ipSheet, opSheet] = await Promise.all([
-    logOf('op_visit_notes'),
-    logOf('daily_progress'),
-    getDoc(doc(db, 'ip_case_sheets', patientId)),
-    getDoc(doc(db, 'op_case_sheets', patientId)),
-  ]);
-  return { opVisits, ipDaily, followUps: [...(ipSheet.data()?.follow_ups || []), ...(opSheet.data()?.follow_ups || [])] };
-};
+import { loadPatientLog } from '../lib/patientLog';
 
 // Opens the date-wise treatment list in a new window. `beforeOpen` saves
 // anything still waiting to autosave; it resolves false if that failed.
@@ -33,7 +16,7 @@ const TreatmentHistoryButton = ({ patient, beforeOpen }) => {
     try {
       setBusy(true);
       const saved = beforeOpen ? await beforeOpen() : true;
-      const days = buildTreatmentDays(await loadEntries(patient?.id || patient?.firebaseId));
+      const days = buildTreatmentDays(await loadPatientLog(patient?.id || patient?.firebaseId));
       if (win.closed) return;
       win.document.open();
       win.document.write(buildTreatmentHistoryHTML(patient, days));
