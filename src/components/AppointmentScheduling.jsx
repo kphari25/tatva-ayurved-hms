@@ -7,6 +7,8 @@ import { createPendingIPPatient } from '../lib/pendingIPPatient';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey, currentRoomName } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
+import { stayProblem, takenRooms } from '../lib/stays';
+import { useRoomStays } from '../lib/useRoomStays';
 import SessionPlanner from './SessionPlanner';
 import DurationSelect from './DurationSelect';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
@@ -73,7 +75,7 @@ const outcomeQuickRanges = {
 };
 
 // ─── Appointment Modal ────────────────────────────────────────────────────────
-const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, doctors, patients = [] }) => {
+const AppointmentModal = ({ initialData, prefill, onClose, onSave, saving, therapists, doctors, patients = [] }) => {
   const isEditMode = !!initialData;
   const [formData, setFormData] = useState(
     initialData
@@ -82,16 +84,25 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
           therapistIds: initialData.therapistIds || (initialData.therapistId ? [initialData.therapistId] : []),
           therapistNames: initialData.therapistNames || (initialData.therapistName ? [initialData.therapistName] : []),
           therapyRoom: currentRoomName(initialData.therapy_room),
+          end_date: initialData.end_date || initialData.date || '',
         }
-      : { patient: '', time: '', type: '', date: todayISO(), called_in_date: toDateStr(new Date()), called_in_time: toTimeStr(new Date()), status: 'scheduled', therapistIds: [], therapistNames: [], doctorId: '', doctorName: '', patientId: '', room_number: '', room_type: '', therapyRoom: '' }
+      : { patient: '', time: '', type: '', date: todayISO(), called_in_date: toDateStr(new Date()), called_in_time: toTimeStr(new Date()), status: 'scheduled', therapistIds: [], therapistNames: [], doctorId: '', doctorName: '', patientId: '', room_number: '', room_type: '', therapyRoom: '', end_date: '', ...prefill }
   );
   const [error, setError] = useState('');
-  const [occupiedRooms, setOccupiedRooms] = useState(new Set());
+  const [occupiedNow, setOccupiedRooms] = useState(new Set());
   const linkedPatient = formData.patientId ? patients.find(p => p.id === formData.patientId) : null;
   const isIP = formData.type === 'IP' || linkedPatient?.patient_type === 'IP';
   // Date, time, therapists and room are kept per day by the planner.
   const planner = useSessionPlanner(() => [{ ...formData, date: formData.date || todayISO() }]);
   const leave = useLeaveCheck();
+  // An IP booking is a stay from one date to another; rooms are offered by date.
+  const isStay = formData.type === 'IP';
+  const { stays, loaded: staysLoaded } = useRoomStays(isStay);
+  const from = planner.sessions[0]?.date || '';
+  const stayPatientId = formData.patientId || formData.patient_id;
+  const occupiedRooms = isStay
+    ? (from && formData.end_date ? takenRooms(stays, from, formData.end_date, { patientId: stayPatientId, appointmentId: initialData?.id }) : new Set())
+    : occupiedNow;
 
   useEffect(() => {
     if (!isIP) return;
@@ -153,13 +164,22 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
       return;
     }
     if (formData.type === 'IP' && planner.sessions.length > 1) {
-      setError('An IP admission is booked for one day. Remove the extra days.');
+      setError('An IP stay is one booking with a From and To date. Remove the extra days.');
       return;
     }
     const { error: problem, bookings } = planner.build(formData, { excludeId: initialData?.id, original: initialData });
     if (problem) {
       setError(problem);
       return;
+    }
+    if (isStay && formData.status !== 'cancelled') {
+      const clash = staysLoaded
+        ? stayProblem({ from: bookings[0].date, to: formData.end_date, roomNumber: formData.room_number, patientId: stayPatientId, patientName: formData.patient, appointmentId: initialData?.id, original: initialData }, stays)
+        : 'Still checking room availability. Please try again in a moment.';
+      if (clash) {
+        setError(clash);
+        return;
+      }
     }
     if (!leave.confirmBooking(bookings)) return;
     onSave(bookings);
@@ -265,7 +285,10 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
                 ))}
               </select>
               {ROOMS.every(r => occupiedRooms.has(r.number) && r.number !== formData.room_number) && (
-                <p className="text-xs text-red-600 mt-1">All rooms are currently occupied.</p>
+                <p className="text-xs text-red-600 mt-1">{isStay ? 'No room is free for these dates.' : 'All rooms are currently occupied.'}</p>
+              )}
+              {isStay && !(from && formData.end_date) && (
+                <p className="text-xs text-gray-500 mt-1">Choose the From and To dates below to see only the rooms free for them.</p>
               )}
             </div>
           )}
@@ -294,7 +317,8 @@ const AppointmentModal = ({ initialData, onClose, onSave, saving, therapists, do
             therapists={therapists}
             excludeId={initialData?.id}
             original={initialData}
-            allowMultiple={!isEditMode && formData.type !== 'IP'}
+            allowMultiple={!isEditMode && !isStay}
+            stay={isStay ? { to: formData.end_date, onToChange: (to) => setFormData(f => ({ ...f, end_date: to })) } : undefined}
           />
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
@@ -724,7 +748,7 @@ const MonthlyCalendarView = ({ therapists, allAppointments, calendarMonth, setCa
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-const AppointmentScheduling = ({ isAdmin }) => {
+const AppointmentScheduling = ({ isAdmin, stayRequest, onStayRequestHandled }) => {
   const [view, setView] = useState('daily'); // 'daily' | 'live' | 'weekly' | 'monthly' | 'outcomes' | 'deleted' (admins)
   const [selectedDate, setSelectedDate] = useState(todayISO());
   const [calendarMonth, setCalendarMonth] = useState(new Date());
@@ -742,12 +766,22 @@ const AppointmentScheduling = ({ isAdmin }) => {
   const [doctorNotice, setDoctorNotice] = useState('');
   const closeToday = useCallback(() => setShowToday(false), []);
   const [editingAppointment, setEditingAppointment] = useState(null);
+  const [prefill, setPrefill] = useState(undefined);
   const [outcomeRangeMode, setOutcomeRangeMode] = useState('month');
   const [outcomeCustomStart, setOutcomeCustomStart] = useState('');
   const [outcomeCustomEnd, setOutcomeCustomEnd] = useState('');
 
   useEffect(() => { loadTherapists(); loadDoctors(); loadPatients(); loadAllAppointments(); }, []);
   useEffect(() => { loadAppointments(); }, [selectedDate]);
+  // A free day clicked on the room timeline opens a new IP stay for that room.
+  useEffect(() => {
+    if (!stayRequest) return;
+    const [type] = ROOMS.find(r => r.number === stayRequest.room_number)?.types || [];
+    setEditingAppointment(null);
+    setPrefill({ type: 'IP', date: stayRequest.date, room_number: stayRequest.room_number, room_type: type || '' });
+    setShowModal(true);
+    onStayRequestHandled();
+  }, [stayRequest]);
 
   const loadTherapists = async () => {
     try {
@@ -811,7 +845,7 @@ const AppointmentScheduling = ({ isAdmin }) => {
     setSelectedDate(toDateStr(d));
   };
 
-  const openAddModal = () => { setEditingAppointment(null); setShowModal(true); };
+  const openAddModal = () => { setEditingAppointment(null); setPrefill(undefined); setShowModal(true); };
   const openEditModal = (apt) => { setEditingAppointment(apt); setShowModal(true); };
 
   // `bookings` is one entry per day; an edit always has exactly one.
@@ -837,6 +871,7 @@ const AppointmentScheduling = ({ isAdmin }) => {
         room_number: isIPBooking ? (formData.room_number || '') : '',
         room_type: isIPBooking ? (formData.room_type || '') : '',
         therapy_room: formData.therapyRoom || '',
+        end_date: formData.type === 'IP' ? (formData.end_date || '') : '',
       });
       if (editingAppointment) {
         await updateDoc(doc(db, 'appointments', editingAppointment.id), toPayload(formData));
@@ -1352,6 +1387,7 @@ const AppointmentScheduling = ({ isAdmin }) => {
       {showModal && (
         <AppointmentModal
           initialData={editingAppointment}
+          prefill={prefill}
           onClose={() => { setShowModal(false); setEditingAppointment(null); }}
           onSave={saveAppointment}
           saving={saving}

@@ -13,11 +13,13 @@ import WhatsAppSendDialog from './WhatsAppSendDialog';
 import { withDrPrefix } from '../lib/formatDoctorName';
 import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { fetchLatestDischargeSummary } from '../lib/dischargeSummary';
-import { addDaysToDateString, formatDateOnly } from '../lib/formatDate';
+import { addDaysToDateString, formatDateOnly, todayLocalDateStr } from '../lib/formatDate';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey } from '../lib/rooms';
 import { DURATION_OPTIONS, defaultDurationFor, isTherapyType, fmtClock, fmtSpan } from '../lib/appointmentDuration';
 import { THERAPY_SLOT_STARTS, clockValue } from '../lib/therapyAvailability';
 import { getOccupiedRooms, applyReservedRoomOnAdmission } from '../lib/roomAvailability';
+import { stayProblem, takenRooms, stayDays, arrivalBooking, expectedStayDays } from '../lib/stays';
+import { useRoomStays } from '../lib/useRoomStays';
 import { useLeaveCheck } from '../lib/leave';
 import LeaveWarning from './LeaveWarning';
 import DischargeSummaryModal from './DischargeSummaryModal';
@@ -105,10 +107,17 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
     notes: '',
     room_number: '',
     room_type: '',
+    end_date: '',
     send_whatsapp_patient: true,
     send_whatsapp_doctor: true,
   });
-  const [apptOccupiedRooms, setApptOccupiedRooms] = useState(new Set());
+  const [occupiedNow, setApptOccupiedRooms] = useState(new Set());
+  // An IP booking is a stay from one date to another; rooms are offered by date.
+  const isStay = apptForm.appointment_type === 'IP';
+  const { stays, loaded: staysLoaded } = useRoomStays(showAppointmentModal && isStay);
+  const apptOccupiedRooms = isStay
+    ? (apptForm.date && apptForm.end_date ? takenRooms(stays, apptForm.date, apptForm.end_date, { patientId: appointmentPatient?.id }) : new Set())
+    : occupiedNow;
   const [savedAppt, setSavedAppt] = useState(null);
   const [apptReactivated, setApptReactivated] = useState(false);
 
@@ -143,6 +152,8 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
       duration_minutes: 30,
       notes: '',
       room_number: '',
+      room_type: '',
+      end_date: '',
       send_whatsapp_patient: true,
       send_whatsapp_doctor: true,
     });
@@ -187,6 +198,12 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
       alert('Please fill in the Called-in Date and Time.');
       return;
     }
+    if (isStay) {
+      const clash = staysLoaded
+        ? stayProblem({ from: apptForm.date, to: apptForm.end_date, roomNumber: apptForm.room_number, patientId: appointmentPatient.id, patientName: `${appointmentPatient.first_name} ${appointmentPatient.last_name}` }, stays)
+        : 'Still checking room availability. Please try again in a moment.';
+      if (clash) { alert(clash); return; }
+    }
     if (!leave.confirmBooking([{ date: apptForm.date, doctorId: apptForm.doctor_id, doctorName: apptForm.doctor_name }])) return;
     setApptSaving(true);
     try {
@@ -217,6 +234,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
         notes: apptForm.notes,
         room_number: appointmentPatient.patient_type === 'IP' ? (apptForm.room_number || '') : '',
         room_type: appointmentPatient.patient_type === 'IP' ? (apptForm.room_type || '') : '',
+        end_date: isStay ? apptForm.end_date : '',
         status: 'scheduled',
         createdAt: new Date().toISOString(),
         created_at: new Date().toISOString(),
@@ -228,7 +246,15 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
       // they're back for a visit — reactivate them so they don't stay stuck
       // under Inactive with a live appointment on the books.
       let reactivated = false;
-      if (appointmentPatient.admission_status === 'discharged') {
+      const awaitsAdmission = isStay && !['admitted', 'pending_admission'].includes(appointmentPatient.admission_status);
+      if (awaitsAdmission) {
+        const patientId = appointmentPatient.id || appointmentPatient.firebaseId;
+        const flags = { patient_type: 'IP', admission_status: 'pending_admission' };
+        await updateDoc(doc(db, 'patients', patientId), flags);
+        setPatients(prev => prev.map(p => (p.id || p.firebaseId) === patientId ? { ...p, ...flags } : p));
+        reactivated = appointmentPatient.admission_status === 'discharged';
+        setAppointmentPatient(prev => prev ? { ...prev, ...flags } : prev);
+      } else if (appointmentPatient.admission_status === 'discharged') {
         const patientId = appointmentPatient.id || appointmentPatient.firebaseId;
         await updateDoc(doc(db, 'patients', patientId), { admission_status: null });
         setPatients(prev => prev.map(p => (p.id || p.firebaseId) === patientId ? { ...p, admission_status: null } : p));
@@ -331,12 +357,24 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
   // (sets admission_status too) and for adjusting an already-admitted
   // patient's dates later (e.g. an extended stay), so there's one place
   // that keeps admission_date + expected_stay_days consistent.
-  const openAdmitModal = (patient) => {
-    setAdmitPatientTarget(patient);
-    setAdmitForm({
+  const openAdmitModal = async (patient) => {
+    const form = {
       admission_date: patient.admission_date || new Date().toISOString().split('T')[0],
       expected_stay_days: patient.expected_stay_days != null ? String(patient.expected_stay_days) : '',
-    });
+    };
+    // Admitting against a booking: fill the stay from its From and To dates.
+    if (patient.admission_status === 'pending_admission') {
+      try {
+        const snap = await getDocs(query(collection(db, 'appointments'), where('patient_id', '==', patient.id || patient.firebaseId), where('type', '==', 'IP')));
+        const today = todayLocalDateStr();
+        const days = expectedStayDays(arrivalBooking(snap.docs.map(d => d.data()), today), today);
+        if (days) Object.assign(form, { admission_date: today, expected_stay_days: String(days) });
+      } catch (e) {
+        console.error('Error loading the IP booking for admission:', e);
+      }
+    }
+    setAdmitPatientTarget(patient);
+    setAdmitForm(form);
     setShowAdmitModal(true);
   };
 
@@ -1163,6 +1201,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                       <option>Ayurvedic Therapy</option>
                       <option>Follow Up</option>
                       <option>PNC</option>
+                      {appointmentPatient.patient_type === 'IP' && <option value="IP">IP stay</option>}
                     </select>
                   </div>
 
@@ -1238,10 +1277,10 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                   </div>
 
                   {/* Date & Time */}
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className={`grid gap-4 ${isStay ? 'grid-cols-2' : 'grid-cols-3'}`}>
                     <div className="col-span-1">
                       <label className="block text-sm font-medium text-gray-700 mb-2">
-                        <Calendar className="w-4 h-4 inline mr-1" />Date
+                        <Calendar className="w-4 h-4 inline mr-1" />{isStay ? 'From Date' : 'Date'}
                       </label>
                       <input
                         type="date"
@@ -1251,6 +1290,24 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none"
                       />
                     </div>
+                    {isStay && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          <Calendar className="w-4 h-4 inline mr-1" />To Date
+                        </label>
+                        <input
+                          type="date"
+                          aria-label="To Date"
+                          value={apptForm.end_date}
+                          min={apptForm.date || todayLocalDateStr()}
+                          onChange={e => setApptForm(f => ({ ...f, end_date: e.target.value }))}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
+                        {stayDays(apptForm.date, apptForm.end_date) > 0 && (
+                          <p className="text-xs text-gray-600 mt-1">{stayDays(apptForm.date, apptForm.end_date)} day stay</p>
+                        )}
+                      </div>
+                    )}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         <Clock className="w-4 h-4 inline mr-1" />Time
@@ -1311,7 +1368,7 @@ const PatientPortal = ({ onAddPatient, initialPatientId, onInitialPatientHandled
                         ))}
                       </select>
                       {ROOMS.every(r => apptOccupiedRooms.has(r.number) && r.number !== apptForm.room_number) && (
-                        <p className="text-xs text-red-600 mt-1">All rooms are currently occupied.</p>
+                        <p className="text-xs text-red-600 mt-1">{isStay ? 'No room is free for these dates.' : 'All rooms are currently occupied.'}</p>
                       )}
                     </div>
                   )}

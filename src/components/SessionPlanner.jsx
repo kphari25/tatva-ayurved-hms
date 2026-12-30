@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import TherapistMultiSelect, { toggleTherapistInFields } from './TherapistMultiSelect';
 import TherapyRoomSelect from './TherapyRoomSelect';
+import RepeatRange from './RepeatRange';
 import { MAX_SESSIONS, newSession } from '../lib/useSessionPlanner';
 import { bookingFor, localDate, roomsFor, sessionProblem, slotOptions } from '../lib/therapyAvailability';
 import { fmtClock, toMinutes } from '../lib/appointmentDuration';
 import { THERAPY_ROOMS } from '../lib/rooms';
+import { stayDays } from '../lib/stays';
 
 const ROOM_NAMES = THERAPY_ROOMS.map(r => r.name);
 const inputClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500';
@@ -56,8 +58,9 @@ const TimeSlots = ({ options, value, loaded, date, onPick }) => {
   );
 };
 
-// Date, time, therapists and room for each day of a booking.
-const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowMultiple, dateMin, dateMax }) => {
+// Date, time, therapists and room for each day of a booking. An IP stay is one
+// booking from a date to a date: pass `stay` ({ to, onToChange }) for it.
+const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowMultiple, dateMin, dateMax, stay }) => {
   const { sessions, setSessions, dayFor } = planner;
   const [openKey, setOpenKey] = useState(() => sessions[0]?.key);
   const several = sessions.length > 1;
@@ -70,6 +73,12 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
     const added = newSession({ ...sessions[sessions.length - 1], date: nextDate(latest.date) });
     setSessions(list => [...list, added]);
     setOpenKey(added.key);
+  };
+
+  const fillDays = (dates) => {
+    const added = dates.map(date => newSession({ ...sessions[0], date }));
+    setSessions(added);
+    setOpenKey(added[0].key);
   };
 
   const removeDay = (key) => {
@@ -109,11 +118,20 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
               <div className={`space-y-3 ${several ? 'p-3' : ''}`}>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Date</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">{stay ? 'From Date' : 'Appointment Date'}</label>
                     <input type="date" value={session.date} min={dateMin} max={dateMax} onChange={(e) => update(session.key, () => ({ date: e.target.value }))} className={inputClass} />
                   </div>
+                  {stay && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">To Date</label>
+                      <input type="date" value={stay.to} min={session.date || dateMin} max={dateMax} onChange={(e) => stay.onToChange(e.target.value)} className={inputClass} />
+                    </div>
+                  )}
+                  {stayDays(session.date, stay?.to) > 0 && (
+                    <p className="col-span-2 -mt-2 text-xs text-gray-600">{stayDays(session.date, stay.to)} day stay</p>
+                  )}
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Appointment Time</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">{stay ? 'Arrival Time' : 'Appointment Time'}</label>
                     <input type="time" value={session.time} onChange={(e) => update(session.key, () => ({ time: e.target.value }))} className={inputClass} />
                   </div>
                 </div>
@@ -145,6 +163,9 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
         <button type="button" onClick={addDay} className="w-full flex items-center justify-center gap-1 px-3 py-2 border border-dashed border-blue-300 text-blue-700 rounded-lg text-sm font-medium hover:bg-blue-50">
           <Plus className="w-4 h-4" /> Add another day
         </button>
+      )}
+      {allowMultiple && (
+        <RepeatRange startDate={sessions[0]?.date || ''} dateMin={dateMin} dateMax={dateMax} onFill={fillDays} />
       )}
     </div>
   );

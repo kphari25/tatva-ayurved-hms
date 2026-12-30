@@ -1,20 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Building2, User, BedDouble, Snowflake, Fan, CheckCircle2, CalendarClock } from 'lucide-react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { ROOMS, ROOM_RATES, getRoomRate } from '../lib/rooms';
 import TherapyRoomSchedule from './TherapyRoomSchedule';
-import { formatDateOnly, addDaysToDateString, daysSince } from '../lib/formatDate';
+import RoomTimeline from './RoomTimeline';
+import { useRoomStays } from '../lib/useRoomStays';
+import { formatDateOnly, addDaysToDateString, daysSince, todayLocalDateStr } from '../lib/formatDate';
 
 // Top-to-bottom, matching the real building — First Floor sits above Ground
 // Floor. ROOMS itself stays in plain numeric order (used elsewhere as a flat
 // dropdown list), so the floor grouping/ordering lives here instead.
 const FLOOR_ORDER = ['First Floor', 'Ground Floor'];
 
-const RoomManagement = () => {
+const RoomManagement = ({ onBookStay }) => {
   const [patients, setPatients] = useState([]);
   const [caseSheetsById, setCaseSheetsById] = useState({});
-  const [ipAppointments, setIpAppointments] = useState([]);
+  const { stays, loaded: staysLoaded } = useRoomStays();
   const [loading, setLoading] = useState(true);
 
   // Real-time on all three collections a room's state can come from, so a
@@ -31,10 +33,7 @@ const RoomManagement = () => {
       snap.docs.forEach(d => { map[d.id] = d.data(); });
       setCaseSheetsById(map);
     });
-    const unsubAppointments = onSnapshot(query(collection(db, 'appointments'), where('type', '==', 'IP')), (snap) => {
-      setIpAppointments(snap.docs.map(d => d.data()));
-    });
-    return () => { unsubPatients(); unsubCaseSheets(); unsubAppointments(); };
+    return () => { unsubPatients(); unsubCaseSheets(); };
   }, []);
 
   // Keyed by room number — same "currently admitted" rule and checkout-date
@@ -67,36 +66,23 @@ const RoomManagement = () => {
     return map;
   }, [patients, caseSheetsById]);
 
-  // Rooms picked on a booking for a patient who hasn't been admitted yet —
-  // shown as "Reserved" rather than "Occupied" so the floor plan reflects a
-  // held room without claiming someone is actually staying there. Only the
-  // most recent IP appointment per patient counts, same rule the IP Case
-  // Sheet's own room pre-fill uses. A room already actually occupied (by a
-  // different patient) always wins over a stale reservation for it.
+  // Rooms booked for a patient who hasn't been admitted yet — shown as
+  // "Reserved" so the floor plan doesn't claim someone is staying there. Each
+  // room shows its next booking, or an overdue one still awaiting admission. A
+  // room actually occupied always wins over a booking for it.
   const reservedByRoom = useMemo(() => {
-    const latestApptByPatient = {};
-    ipAppointments.forEach(a => {
-      if (!a.patient_id || !a.room_number) return;
-      const existing = latestApptByPatient[a.patient_id];
-      if (!existing || new Date(a.createdAt || 0) > new Date(existing.createdAt || 0)) {
-        latestApptByPatient[a.patient_id] = a;
-      }
-    });
+    const today = todayLocalDateStr();
+    const awaiting = new Set(patients.filter(p => p.admission_status === 'pending_admission').map(p => p.id));
+    const booked = stays.filter(s => s.kind === 'booked' && s.roomNumber && awaiting.has(s.patientId));
+    const upcoming = booked.filter(s => s.until > today).sort((x, y) => x.from.localeCompare(y.from));
+    const overdue = booked.filter(s => s.until <= today && !upcoming.some(u => u.patientId === s.patientId))
+      .sort((x, y) => y.from.localeCompare(x.from));
     const map = {};
-    patients
-      .filter(p => p.patient_type === 'IP' && p.admission_status === 'pending_admission')
-      .forEach(p => {
-        const appt = latestApptByPatient[p.id];
-        if (!appt || occupancyByRoom[appt.room_number]) return;
-        map[appt.room_number] = {
-          patientId: p.id,
-          name: `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Unnamed patient',
-          roomType: appt.room_type || '',
-          appointmentDate: appt.date || null,
-        };
-      });
+    [...upcoming, ...overdue].forEach(s => {
+      if (!occupancyByRoom[s.roomNumber] && !map[s.roomNumber]) map[s.roomNumber] = s;
+    });
     return map;
-  }, [patients, ipAppointments, occupancyByRoom]);
+  }, [patients, stays, occupancyByRoom]);
 
   const occupiedCount = Object.keys(occupancyByRoom).length;
   const reservedCount = Object.keys(reservedByRoom).length;
@@ -107,7 +93,7 @@ const RoomManagement = () => {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
           <Building2 className="w-7 h-7 text-teal-600" /> Room Management
@@ -145,6 +131,8 @@ const RoomManagement = () => {
           <CheckCircle2 className="w-8 h-8 text-green-200" />
         </div>
       </div>
+
+      <RoomTimeline stays={stays} loaded={staysLoaded} onOpenPatient={openPatient} onBook={onBookStay} />
 
       {loading ? (
         <div className="bg-white rounded-xl shadow-md p-12 text-center text-gray-400">Loading room occupancy…</div>
@@ -238,9 +226,13 @@ const RoomManagement = () => {
                               </p>
                             )}
                             <p className="text-xs text-gray-600">
-                              Expected{' '}
-                              <span className="font-medium">{reserved.appointmentDate ? formatDateOnly(reserved.appointmentDate) : '—'}</span>
+                              From <span className="font-medium">{formatDateOnly(reserved.from)}</span>
                             </p>
+                            {reserved.to && (
+                              <p className="text-xs text-gray-600">
+                                To <span className="font-medium">{formatDateOnly(reserved.to)}</span>
+                              </p>
+                            )}
                             <p className="text-[10px] text-amber-700 font-medium">Awaiting admission</p>
                           </div>
                         ) : (
