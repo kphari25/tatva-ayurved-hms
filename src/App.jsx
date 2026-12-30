@@ -63,6 +63,7 @@ function App() {
   const [showRegistration, setShowRegistration] = useState(false);
   const [initialPatientId, setInitialPatientId] = useState(null);
   const [initialInvoicePatientId, setInitialInvoicePatientId] = useState(null);
+  const [stayRequest, setStayRequest] = useState(null); // room + date picked on the room timeline
   const [registrationPrefillData, setRegistrationPrefillData] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Defaults to hidden (not false) so there's no flash of the Administration
@@ -634,10 +635,22 @@ function App() {
           </div>
         )}
 
-        {currentView === 'scheduling' && <AppointmentScheduling isAdmin={isAdminRole} />}
+        {currentView === 'scheduling' && (
+          <AppointmentScheduling
+            isAdmin={isAdminRole}
+            stayRequest={stayRequest}
+            onStayRequestHandled={() => setStayRequest(null)}
+          />
+        )}
 
         {currentView === 'leave' && <LeaveManagement />}
-        {currentView === 'room-management' && <RoomManagement />}
+        {currentView === 'room-management' && (
+          <RoomManagement
+            onBookStay={canAccess('scheduling')
+              ? (request) => { setStayRequest(request); setCurrentView('scheduling'); }
+              : undefined}
+          />
+        )}
 
         {currentView === 'profit-loss' && <ProfitLoss isAdmin={isAdminRole} />}
         {currentView === 'expenses' && <ExpensesPage isAdmin={isAdminRole} />}

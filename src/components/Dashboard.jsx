@@ -12,6 +12,8 @@ import { loadDoctorsList, doctorWithDesignation } from '../lib/doctors';
 import { deleteAppointmentWithLog } from '../lib/appointmentDeletion';
 import { ROOMS, ROOM_BOOKING_OPTIONS, parseRoomBookingKey, currentRoomName } from '../lib/rooms';
 import { getOccupiedRooms } from '../lib/roomAvailability';
+import { stayProblem, takenRooms, arrivalBooking } from '../lib/stays';
+import { useRoomStays } from '../lib/useRoomStays';
 import PatientRegistrationNew from './PatientRegistrationNew';
 import SessionPlanner from './SessionPlanner';
 import { useSessionPlanner } from '../lib/useSessionPlanner';
@@ -35,7 +37,7 @@ const toTimeStr = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 // both the room number and its chosen type together, since one physical room
 // can be booked under either type it supports (except Room 23 — Non-A/C
 // only) and the type is what actually determines the rate.
-const RoomSelect = ({ value, type, onChange, occupiedRooms }) => (
+const RoomSelect = ({ value, type, onChange, occupiedRooms, fullText = 'All rooms are currently occupied.', hint }) => (
   <div>
     <label className="block text-sm font-medium text-gray-700 mb-1">🛏️ Room Number</label>
     <select
@@ -49,8 +51,9 @@ const RoomSelect = ({ value, type, onChange, occupiedRooms }) => (
       ))}
     </select>
     {ROOMS.every(r => occupiedRooms.has(r.number) && r.number !== value) && (
-      <p className="text-xs text-red-600 mt-1">All rooms are currently occupied.</p>
+      <p className="text-xs text-red-600 mt-1">{fullText}</p>
     )}
+    {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
   </div>
 );
 
@@ -159,20 +162,22 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     roomNumber: appointment?.room_number || '',
     roomType: appointment?.room_type || '',
     therapyRoom: currentRoomName(appointment?.therapy_room),
+    endDate: appointment?.end_date || (appointment ? appointment.date : ''),
     sendWhatsApp: false,
     sendDoctorWhatsApp: false,
   });
   const [error, setError] = useState('');
-  const [occupiedRooms, setOccupiedRooms] = useState(new Set());
   // Date, time, therapists and room are kept per day by the planner.
   const planner = useSessionPlanner(() => [formData]);
   const leave = useLeaveCheck();
   const base = { ...formData, patient_id: appointment?.patient_id };
-
-  useEffect(() => {
-    if (formData.type !== 'IP') return;
-    getOccupiedRooms().then(setOccupiedRooms).catch(e => console.error('Error loading room occupancy:', e));
-  }, [formData.type]);
+  // An IP booking is a stay from one date to another; rooms are offered by date.
+  const isStay = formData.type === 'IP';
+  const { stays, loaded: staysLoaded } = useRoomStays(isStay);
+  const from = planner.sessions[0]?.date || '';
+  const occupiedRooms = isStay && from && formData.endDate
+    ? takenRooms(stays, from, formData.endDate, { patientId: appointment?.patient_id, appointmentId: appointment?.id })
+    : new Set();
 
   // Existing-patient search on the Patient Name field — new appointments
   // only; editing an already-booked appointment keeps the plain text field,
@@ -220,6 +225,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
         doctorName: formData.doctorName,
         roomNumber: formData.roomNumber,
         roomType: formData.roomType,
+        endDate: formData.endDate,
         sendWhatsApp: formData.sendWhatsApp,
         sendDoctorWhatsApp: formData.sendDoctorWhatsApp,
       });
@@ -255,7 +261,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
       return;
     }
     if (formData.type === 'IP' && planner.sessions.length > 1) {
-      setError('An IP admission is booked for one day. Remove the extra days.');
+      setError('An IP stay is one booking with a From and To date. Remove the extra days.');
       return;
     }
     const { error: problem, bookings } = planner.build(base, {
@@ -266,6 +272,16 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     if (problem) {
       setError(problem);
       return;
+    }
+    if (isStay && appointment?.status !== 'cancelled') {
+      const clash = !staysLoaded
+        ? 'Still checking room availability. Please try again in a moment.'
+        : (formData.endDate && bookingDateError(formData.endDate, appointment?.end_date))
+          || stayProblem({ from: bookings[0].date, to: formData.endDate, roomNumber: formData.roomNumber, patientId: appointment?.patient_id, patientName: formData.patient, appointmentId: appointment?.id, original: appointment }, stays);
+      if (clash) {
+        setError(clash);
+        return;
+      }
     }
     if (!leave.confirmBooking(bookings)) return;
     onSave(bookings);
@@ -364,6 +380,8 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               type={formData.roomType}
               onChange={({ number, type }) => setFormData({ ...formData, roomNumber: number, roomType: type })}
               occupiedRooms={occupiedRooms}
+              fullText="No room is free for these dates."
+              hint={from && formData.endDate ? '' : 'Choose the From and To dates below to see only the rooms free for them.'}
             />
           )}
           <div>
@@ -388,7 +406,8 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
             therapists={therapists}
             excludeId={appointment?.id}
             original={appointment}
-            allowMultiple={!isEditMode && formData.type !== 'IP'}
+            allowMultiple={!isEditMode && !isStay}
+            stay={isStay ? { to: formData.endDate, onToChange: (endDate) => setFormData(f => ({ ...f, endDate })) } : undefined}
             dateMin={appointment?.date && appointment.date < getBookingWindow().min ? appointment.date : getBookingWindow().min}
             dateMax={getBookingWindow().max}
           />
@@ -462,16 +481,23 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
     doctorName: initialFields?.doctorName || '',
     roomNumber: initialFields?.roomNumber || '',
     roomType: initialFields?.roomType || '',
+    endDate: initialFields?.endDate || '',
     sendWhatsApp: initialFields?.sendWhatsApp || false,
     sendDoctorWhatsApp: initialFields?.sendDoctorWhatsApp || false,
   });
   const [error, setError] = useState('');
-  const [occupiedRooms, setOccupiedRooms] = useState(new Set());
+  const [occupiedNow, setOccupiedRooms] = useState(new Set());
   const isIP = fields.type === 'IP' || patient?.patient_type === 'IP';
   const patientName = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim();
   const planner = useSessionPlanner(() => initialFields?.sessions || [{ date: toDateStr(new Date()) }]);
   const leave = useLeaveCheck();
   const base = { ...fields, patient: patientName, patient_id: patient?.firebaseId || patient?.id };
+  const isStay = fields.type === 'IP';
+  const { stays, loaded: staysLoaded } = useRoomStays(isStay);
+  const from = planner.sessions[0]?.date || '';
+  const occupiedRooms = isStay
+    ? (from && fields.endDate ? takenRooms(stays, from, fields.endDate, { patientId: base.patient_id }) : new Set())
+    : occupiedNow;
 
   useEffect(() => {
     if (!isIP) return;
@@ -495,13 +521,23 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
       return;
     }
     if (fields.type === 'IP' && planner.sessions.length > 1) {
-      setError('An IP admission is booked for one day. Remove the extra days.');
+      setError('An IP stay is one booking with a From and To date. Remove the extra days.');
       return;
     }
     const { error: problem, bookings } = planner.build(base, { dateError: bookingDateError });
     if (problem) {
       setError(problem);
       return;
+    }
+    if (isStay) {
+      const clash = !staysLoaded
+        ? 'Still checking room availability. Please try again in a moment.'
+        : (fields.endDate && bookingDateError(fields.endDate))
+          || stayProblem({ from: bookings[0].date, to: fields.endDate, roomNumber: fields.roomNumber, patientId: base.patient_id, patientName }, stays);
+      if (clash) {
+        setError(clash);
+        return;
+      }
     }
     if (!leave.confirmBooking(bookings)) return;
     onConfirm(bookings);
@@ -560,6 +596,7 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
               type={fields.roomType}
               onChange={({ number, type }) => setFields({ ...fields, roomNumber: number, roomType: type })}
               occupiedRooms={occupiedRooms}
+              {...(isStay ? { fullText: 'No room is free for these dates.', hint: from && fields.endDate ? '' : 'Choose the From and To dates below to see only the rooms free for them.' } : {})}
             />
           )}
           <div>
@@ -582,7 +619,8 @@ const ScheduleExistingPatientModal = ({ patient, initialFields, doctors = [], th
             planner={planner}
             base={base}
             therapists={therapists}
-            allowMultiple={fields.type !== 'IP'}
+            allowMultiple={!isStay}
+            stay={isStay ? { to: fields.endDate, onToChange: (endDate) => setFields(f => ({ ...f, endDate })) } : undefined}
             dateMin={getBookingWindow().min}
             dateMax={getBookingWindow().max}
           />
@@ -907,7 +945,7 @@ const Dashboard = () => {
               <>
                 {p.mrd_number && <span>{p.mrd_number}</span>}
                 {p.admissionDate ? (
-                  <span className="text-amber-700 font-medium">Admission: {formatGroupDate(p.admissionDate)}</span>
+                  <span className="text-amber-700 font-medium">Admission: {formatGroupDate(p.admissionDate)}{p.endDate ? ` – ${formatGroupDate(p.endDate)}` : ''}</span>
                 ) : (
                   p.requested_at && <span>Requested {formatDateOnly(p.requested_at)}</span>
                 )}
@@ -1050,12 +1088,13 @@ const Dashboard = () => {
       .filter(p => p.patient_type === 'IP' && p.admission_status === 'pending_admission')
       .filter(p => isMine(p.assigned_doctor))
       .map(p => {
-        const linkedAppt = ipAppointments.find(a => a.patient_id === p.id);
+        const linkedAppt = arrivalBooking(ipAppointments.filter(a => a.patient_id === p.id), toDateStr(new Date()));
         return {
           id: p.id,
           patient: `${p.first_name || ''} ${p.last_name || ''}`.trim(),
           mrd_number: p.mrd_number || p.patient_number || '',
           admissionDate: linkedAppt?.date || null,
+          endDate: linkedAppt?.end_date || null,
           roomNumber: linkedAppt?.room_number || null,
           requested_at: p.created_at,
         };
@@ -1286,6 +1325,7 @@ const Dashboard = () => {
           room_number: formData.type === 'IP' ? (formData.roomNumber || '') : '',
           room_type: formData.type === 'IP' ? (formData.roomType || '') : '',
           therapy_room: formData.therapyRoom || '',
+          end_date: formData.type === 'IP' ? (formData.endDate || '') : '',
         });
 
         if (editingAppointment.lead_id) {
@@ -1319,6 +1359,7 @@ const Dashboard = () => {
           room_number: formData.type === 'IP' ? (formData.roomNumber || '') : '',
           room_type: formData.type === 'IP' ? (formData.roomType || '') : '',
           therapy_room: formData.therapyRoom || '',
+          end_date: formData.type === 'IP' ? (formData.endDate || '') : '',
           createdAt
         })));
 
@@ -1442,6 +1483,7 @@ const Dashboard = () => {
         room_number: isIPBooking ? (fields.roomNumber || '') : '',
         room_type: isIPBooking ? (fields.roomType || '') : '',
         therapy_room: fields.therapyRoom || '',
+        end_date: fields.type === 'IP' ? (fields.endDate || '') : '',
         createdAt,
       })));
 

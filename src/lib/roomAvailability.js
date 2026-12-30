@@ -1,4 +1,6 @@
 import { db } from './firebase';
+import { arrivalBooking } from './stays';
+import { todayLocalDateStr } from './formatDate';
 import { collection, getDocs, getDoc, setDoc, doc, query, where } from 'firebase/firestore';
 
 // Rooms held by every currently-admitted IP patient (optionally excluding one
@@ -20,17 +22,15 @@ export const getOccupiedRooms = async (excludePatientId) => {
   return occupied;
 };
 
-// The room (and A/C vs Non-A/C type) this patient's most recent IP
-// appointment was booked into, if that room is still actually free — the
+// The room (and A/C vs Non-A/C type) of the IP booking this patient is
+// arriving for, if that room is still actually free — the
 // appointment's own availability check only looks at admitted patients, so a
 // different pending admission could have claimed it since. Returns
 // { number: '', type: '' } when there's no booked room or it was taken in
 // the meantime.
 export const getReservedRoomForPatient = async (patientId) => {
   const apptSnap = await getDocs(query(collection(db, 'appointments'), where('patient_id', '==', patientId), where('type', '==', 'IP')));
-  const withRoom = apptSnap.docs.map(d => d.data()).filter(a => a.room_number);
-  withRoom.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-  const booked = withRoom[0];
+  const booked = arrivalBooking(apptSnap.docs.map(d => d.data()).filter(a => a.room_number), todayLocalDateStr());
   if (!booked?.room_number) return { number: '', type: '' };
   const occupied = await getOccupiedRooms(patientId);
   return occupied.has(booked.room_number) ? { number: '', type: '' } : { number: booked.room_number, type: booked.room_type || '' };
