@@ -59,8 +59,9 @@ const TimeSlots = ({ options, value, loaded, date, onPick }) => {
 };
 
 // Date, time, therapists and room for each day of a booking. An IP stay is one
-// booking from a date to a date: pass `stay` ({ to, onToChange }) for it.
-const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowMultiple, dateMin, dateMax, stay }) => {
+// booking from a date to a date: pass `stay` ({ to, onToChange }) for it. With
+// `keepFirst` (editing), day 1 is the saved appointment and can't be removed.
+const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowMultiple, dateMin, dateMax, stay, keepFirst }) => {
   const { sessions, setSessions, dayFor } = planner;
   const [openKey, setOpenKey] = useState(() => sessions[0]?.key);
   const several = sessions.length > 1;
@@ -77,7 +78,7 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
 
   const fillDays = (dates) => {
     const added = dates.map(date => newSession({ ...sessions[0], date }));
-    setSessions(added);
+    setSessions(keepFirst ? [sessions[0], ...added] : added);
     setOpenKey(added[0].key);
   };
 
@@ -103,15 +104,17 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
               <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-t-lg">
                 <button type="button" onClick={() => setOpenKey(open ? null : session.key)} aria-expanded={open} className="flex-1 flex items-center gap-2 text-left text-sm">
                   {open ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
-                  <span className="font-semibold text-gray-900">Day {i + 1}</span>
+                  <span className="font-semibold text-gray-900">{keepFirst && i === 0 ? 'This appointment' : `Day ${i + 1}`}</span>
                   <span className={problem ? 'text-red-600' : 'text-gray-600'}>
                     {dayLabel(session.date)} · {minutes === null ? 'no time yet' : fmtClock(minutes)}
                     {problem ? ' · clash' : ''}
                   </span>
                 </button>
-                <button type="button" onClick={() => removeDay(session.key)} title={`Remove day ${i + 1}`} className="p-1 text-red-400 hover:text-red-600 hover:bg-red-50 rounded">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {!(keepFirst && i === 0) && (
+                  <button type="button" onClick={() => removeDay(session.key)} title={`Remove day ${i + 1}`} className="p-1 text-red-400 hover:text-red-600 hover:bg-red-50 rounded">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             )}
             {open && (
@@ -165,7 +168,7 @@ const SessionPlanner = ({ planner, base, therapists, excludeId, original, allowM
         </button>
       )}
       {allowMultiple && (
-        <RepeatRange startDate={sessions[0]?.date || ''} dateMin={dateMin} dateMax={dateMax} onFill={fillDays} />
+        <RepeatRange startDate={sessions[0]?.date || ''} skipDate={keepFirst ? sessions[0]?.date : ''} dateMin={dateMin} dateMax={dateMax} onFill={fillDays} />
       )}
     </div>
   );
