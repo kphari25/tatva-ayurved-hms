@@ -6,7 +6,8 @@ import { MAX_SESSIONS } from '../lib/useSessionPlanner';
 const inputClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
 // Fills the day list from a date range, instead of adding one day at a time.
-const RepeatRange = ({ startDate, dateMin, dateMax, onFill }) => {
+// `skipDate` is a day already booked (the appointment being edited).
+const RepeatRange = ({ startDate, skipDate, dateMin, dateMax, onFill }) => {
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -14,12 +15,13 @@ const RepeatRange = ({ startDate, dateMin, dateMax, onFill }) => {
   const [weekdays, setWeekdays] = useState([1, 2, 3, 4, 5, 6]);
 
   const first = from || startDate;
-  const dates = repeatDates(first, to, { pattern, weekdays, limit: MAX_SESSIONS });
+  const limit = skipDate ? MAX_SESSIONS - 1 : MAX_SESSIONS;
+  const dates = repeatDates(first, to, { pattern, weekdays, limit: MAX_SESSIONS }).filter(d => d !== skipDate);
 
   let problem = '';
   if (to && to < first) problem = 'To date is before From date.';
   else if ((dateMin && first < dateMin) || (dateMax && to > dateMax)) problem = 'These dates are outside the booking period.';
-  else if (dates.length > MAX_SESSIONS) problem = `At most ${MAX_SESSIONS} days can be booked at once. Choose a shorter range.`;
+  else if (dates.length > limit) problem = `At most ${limit} days can be ${skipDate ? 'added' : 'booked'} at once. Choose a shorter range.`;
   else if (to && !dates.length) problem = 'No days match in this range.';
 
   if (!open) {
@@ -59,7 +61,9 @@ const RepeatRange = ({ startDate, dateMin, dateMax, onFill }) => {
         </div>
       )}
       {problem && <p role="alert" className="text-xs text-red-700">{problem}</p>}
-      <p className="text-xs text-gray-600">Every day gets the time, therapists and room of the first day. This replaces the days listed above; you can then change or remove any of them.</p>
+      <p className="text-xs text-gray-600">{skipDate
+          ? 'Every added day gets the time, therapists and room of this appointment. You can then change or remove any of them.'
+          : 'Every day gets the time, therapists and room of the first day. This replaces the days listed above; you can then change or remove any of them.'}</p>
       <div className="flex gap-2">
         <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-white">Close</button>
         <button

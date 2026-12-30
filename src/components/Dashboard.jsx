@@ -267,7 +267,7 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
     const { error: problem, bookings } = planner.build(base, {
       excludeId: appointment?.id,
       original: appointment,
-      dateError: (date) => bookingDateError(date, appointment?.date),
+      dateError: (date, i) => bookingDateError(date, i === 0 ? appointment?.date : undefined),
     });
     if (problem) {
       setError(problem);
@@ -406,7 +406,8 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
             therapists={therapists}
             excludeId={appointment?.id}
             original={appointment}
-            allowMultiple={!isEditMode && !isStay}
+            allowMultiple={!isStay}
+            keepFirst={isEditMode}
             stay={isStay ? { to: formData.endDate, onToChange: (endDate) => setFormData(f => ({ ...f, endDate })) } : undefined}
             dateMin={appointment?.date && appointment.date < getBookingWindow().min ? appointment.date : getBookingWindow().min}
             dateMax={getBookingWindow().max}
@@ -447,7 +448,9 @@ const AddAppointmentModal = ({ appointment, initialDate, onClose, onSave, saving
               disabled={saving}
               className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              {saving ? 'Saving...' : isEditMode ? 'Save Changes' : planner.sessions.length > 1 ? `Save ${planner.sessions.length} Appointments` : 'Save Appointment'}
+              {saving ? 'Saving...' : isEditMode
+                ? (planner.sessions.length > 1 ? `Save & add ${planner.sessions.length - 1} day${planner.sessions.length > 2 ? 's' : ''}` : 'Save Changes')
+                : planner.sessions.length > 1 ? `Save ${planner.sessions.length} Appointments` : 'Save Appointment'}
             </button>
           </div>
         </form>
@@ -1296,12 +1299,13 @@ const Dashboard = () => {
   const tellTherapists = (before, bookings) => {
     Promise.all(bookings.map((b, i) => notifyTherapistsOfChange({
       before: i === 0 ? before : null,
-      after: { ...b, status: before?.status, therapy_room: b.therapyRoom },
+      after: { ...b, status: i === 0 ? before?.status : 'scheduled', therapy_room: b.therapyRoom },
       today: toDateStr(new Date()),
     }))).then(notes => { const text = notes.filter(Boolean).join(' '); if (text) alert(text); });
   };
 
-  // `bookings` is one entry per day; an edit always has exactly one.
+  // `bookings` is one entry per day. In an edit the first is the appointment
+  // being edited and any others are days added to it.
   const saveAppointment = async (bookings) => {
     const formData = bookings[0];
     const isEditMode = !!editingAppointment;
@@ -1338,6 +1342,35 @@ const Dashboard = () => {
           } catch (leadError) {
             console.error('⚠️ Failed to sync linked lead:', leadError);
           }
+        }
+
+        if (bookings.length > 1) {
+          const seriesId = editingAppointment.series_id || editingAppointment.id;
+          const createdAt = new Date().toISOString();
+          await createAppointments(bookings.slice(1).map(day => ({
+            patient: day.patient,
+            ...(editingAppointment.patient_id ? { patient_id: editingAppointment.patient_id } : {}),
+            ...(editingAppointment.lead_id ? { lead_id: editingAppointment.lead_id } : {}),
+            phone: day.phone || '',
+            called_in_date: day.calledInDate || '',
+            called_in_time: day.calledInTime || '',
+            time: day.time,
+            type: day.type,
+            duration_minutes: durationOf(day),
+            status: 'scheduled',
+            contact_status: 'called_in',
+            date: day.date,
+            doctorId: day.doctorId || '',
+            doctorName: day.doctorName || '',
+            therapistIds: day.therapistIds || [],
+            therapistNames: day.therapistNames || [],
+            room_number: '',
+            room_type: '',
+            therapy_room: day.therapyRoom || '',
+            end_date: '',
+            createdAt,
+          })), seriesId);
+          await updateDoc(doc(db, 'appointments', editingAppointment.id), { series_id: seriesId });
         }
       } else {
         const createdAt = new Date().toISOString();
