@@ -5,6 +5,7 @@
 // when the stock record was last edited.
 
 import { addDays, daysBetween, saleDay } from './salesAnalytics';
+import { valueOfStock } from './stockValue';
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -67,8 +68,8 @@ export const buildMedicines = ({ inventory, lines, today, lowLimit = 10, coverDa
     const stock = round2(g.records.reduce((n, r) => n + num(r.stock_quantity), 0));
     const costOf = (r) => num(r.purchase_price ?? r.purchase_rate);
     const mrpOf = (r) => num(r.MRP ?? r.mrp);
-    const costValue = g.records.reduce((n, r) => n + Math.max(0, num(r.stock_quantity)) * costOf(r), 0);
-    const mrpValue = g.records.reduce((n, r) => n + Math.max(0, num(r.stock_quantity)) * mrpOf(r), 0);
+    const costValue = g.records.reduce((n, r) => n + valueOfStock(r, costOf(r)), 0);
+    const mrpValue = g.records.reduce((n, r) => n + valueOfStock(r, mrpOf(r)), 0);
     const negative = g.records.some(r => num(r.stock_quantity) < 0);
     const reorderLevel = Math.max(0, ...g.records.map(r => num(r.reorder_level)));
     const expiry = g.records.filter(r => num(r.stock_quantity) > 0).map(recordExpiry).filter(Boolean).sort()[0] || '';
@@ -184,7 +185,7 @@ export const stockRecords = (inventory, today) => inventory
       code: r.item_code || '',
       batch: r.batch_number || r.batches?.[0]?.batch_number || '',
       stock,
-      costValue: round2(stock * num(r.purchase_price ?? r.purchase_rate)),
+      costValue: round2(valueOfStock(r, r.purchase_price ?? r.purchase_rate)),
       expiry,
       days,
       bucket: expiry ? expiryBucket(days) : 'none',

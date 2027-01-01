@@ -15,6 +15,7 @@ import { hasPack, liquidStockLabel, totalMl } from '../lib/liquidUsage';
 import { previewIframeStyle } from '../lib/printPreviewSize';
 import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategories';
 import { formatDateOnly } from '../lib/formatDate';
+import { isPackItem, valueOfStock } from '../lib/stockValue';
 import { live } from '../lib/payments';
 
 // Matches an Excel "GST Category" cell against a known category by key
@@ -137,7 +138,7 @@ const InventoryManagement = () => {
       let total = 0;
       all.docs.forEach(d => {
         const x = d.data();
-        total += (Number(x.stock_quantity) || 0) * (Number(x.purchase_price ?? x.purchase_rate) || 0);
+        total += valueOfStock(x, x.purchase_price ?? x.purchase_rate);
       });
       setTotalPurchaseValue(Math.round(total * 100) / 100);
     } catch (error) {
@@ -438,7 +439,7 @@ const InventoryManagement = () => {
         'Stock Quantity': item.stock_quantity,
         'Purchase Rate': item.purchase_price || item.purchase_rate,
         'MRP': item.MRP || item.mrp,
-        'Stock Value': item.stock_value,
+        'Stock Value': isPackItem(item) ? Math.round(valueOfStock(item, item.purchase_price ?? item.purchase_rate) * 100) / 100 : item.stock_value,
         'Purchase Date': item.purchase_date || item.month || '',
         'GST Category': item.gst_category ? (GST_CATEGORIES.find(c => c.key === item.gst_category)?.label || item.gst_category) : '',
         'SGST': item.sgst_percentage ?? '',
@@ -1020,12 +1021,12 @@ const InventoryManagement = () => {
                                 <span className="font-medium">{item.reorder_level || '-'}</span>
 
                                 <span className="text-gray-600">Stock Value:</span>
-                                <span className="font-medium text-purple-700">₹{(item.stock_value || ((item.stock_quantity || 0) * (item.purchase_price || item.purchase_rate || 0))).toFixed(2)}</span>
+                                <span className="font-medium text-purple-700">₹{((!isPackItem(item) && item.stock_value) || valueOfStock(item, item.purchase_price || item.purchase_rate)).toFixed(2)}</span>
 
                                 {item.mrp_value != null && (
                                   <>
                                     <span className="text-gray-600">MRP Value (stock):</span>
-                                    <span className="font-medium text-purple-700">₹{(item.mrp_value || ((item.stock_quantity || 0) * (item.MRP || item.mrp || 0))).toFixed(2)}</span>
+                                    <span className="font-medium text-purple-700">₹{((!isPackItem(item) && item.mrp_value) || valueOfStock(item, item.MRP || item.mrp)).toFixed(2)}</span>
                                   </>
                                 )}
                               </div>

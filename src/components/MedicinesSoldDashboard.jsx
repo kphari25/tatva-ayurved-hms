@@ -15,6 +15,7 @@ import {
   dailySeries, pctChange,
 } from '../lib/salesAnalytics';
 import { live } from '../lib/payments';
+import { valueOfStock } from '../lib/stockValue';
 
 const TEAL = '#0d9488';
 const ORANGE = '#f97316';
@@ -313,7 +314,7 @@ const MedicinesSoldDashboard = () => {
       .map(i => {
         const stock = parseFloat(i.stock_quantity) || 0;
         const rate = parseFloat(i.purchase_price ?? i.purchase_rate) || 0;
-        return { id: i.id, item_name: i.item_name || '', item_code: i.item_code || '', stock, stockValue: stock * rate };
+        return { id: i.id, item_name: i.item_name || '', item_code: i.item_code || '', stock, stockValue: valueOfStock(i, rate) };
       })
       .filter(i => i.stock > 0 && !soldIds.has(i.id) && !soldCodes.has(String(i.item_code).toLowerCase()))
       .sort((a, b) => b.stockValue - a.stockValue);

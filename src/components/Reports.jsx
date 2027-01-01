@@ -10,6 +10,7 @@ import ReportPatientList from './ReportPatientList';
 import DailyPatientRegister from './DailyPatientRegister';
 import TherapistReport from './TherapistReport';
 import { live } from '../lib/payments';
+import { valueOfStock } from '../lib/stockValue';
 
 const fmt = (n) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -218,7 +219,7 @@ const Reports = () => {
           name: item.item_name || '—',
           stock: item.stock_quantity || 0,
           purchasePrice: price,
-          stockValue: (item.stock_quantity || 0) * price,
+          stockValue: valueOfStock(item, price),
           lastPurchase: item.last_purchase_date || item.last_updated || item.created_at || '',
         };
       })
