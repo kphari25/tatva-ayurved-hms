@@ -122,18 +122,20 @@ const Financials = ({ isAdmin = false }) => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [invoices, medicineSales, expenses, messExpenses, inventory, payroll] = (await Promise.all([
+      const [invoices, medicineSales, expenses, messExpenses, inventory, payroll, internalUse, usage] = (await Promise.all([
         getDocs(collection(db, 'invoices')),
         getDocs(collection(db, 'medicine_sales')),
         getDocs(collection(db, 'expenses')),
         getDocs(collection(db, 'mess_expenses')),
         getDocs(collection(db, 'inventory')),
-        getDocs(collection(db, 'hr_payroll'))
+        getDocs(collection(db, 'hr_payroll')),
+        getDocs(collection(db, 'internal_use_bills')),
+        getDocs(collection(db, 'inventory_usage'))
       ])).map((snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id })));
 
       // Anything dated before the start date is left out of every figure.
       setRawData({
-        lines: profitLossLines({ invoices, medicineSales, expenses, messExpenses, inventory }, startDate),
+        lines: profitLossLines({ invoices, medicineSales, expenses, messExpenses, inventory, internalUse, usage }, startDate),
         toCheck: recordsToCheck({ invoices, payroll })
       });
     } catch (error) {

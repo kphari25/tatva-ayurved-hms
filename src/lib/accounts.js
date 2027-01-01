@@ -3,12 +3,14 @@
 //
 //   Income    patient invoices (OP / IP) and medicine sale bills, as billed
 //   Cost      medicines purchased, from the dated stock batches (every way of
-//             receiving stock records one; GST-exclusive)
+//             receiving stock records one; GST-exclusive). Stock that has since
+//             left is added back (lib/purchasedStock.js).
 //   Expenses  the Expenses page (salaries included, once paid) and the Mess
 //             Expense tracker
 //
 // Cancelled records are left out. Pure functions only.
 import { live } from './payments.js';
+import { boughtStock, stockOut } from './purchasedStock.js';
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -33,24 +35,13 @@ const expenseCategory = (value) => {
   return CATEGORY_ALIASES[c] || c;
 };
 
-const purchaseLines = (inventory) => inventory.flatMap(item => {
-  const itemDate = item.purchase_date || item.created_at || item.last_purchase_date || '';
-  const itemPrice = num(item.purchase_price ?? item.purchase_rate);
-  const batches = Array.isArray(item.batches) ? item.batches : [];
-  const purchases = batches.length > 0
-    ? batches.map(b => ({
-        batch: b.batch_number || '',
-        date: b.purchase_date || itemDate,
-        qty: num(b.quantity),
-        price: num(b.purchase_price ?? itemPrice),
-      }))
-    : [{ batch: item.batch_number || '', date: itemDate, qty: num(item.stock_quantity), price: itemPrice }];
-  return purchases.map(p => ({ ...p, item: item.item_name || '', value: p.qty * p.price })).filter(p => p.value > 0);
-});
+const purchaseLines = (inventory, out) => inventory.flatMap(item => boughtStock(item, out.get(item.id))
+  .map(p => ({ ...p, item: item.item_name || '', value: p.qty * p.price }))
+  .filter(p => p.value > 0));
 
 // Every money line of the business as { date, group, category, amount, record }.
 // group: 'income' | 'cost' | 'expense'. Lines dated before `start` are left out.
-export const profitLossLines = ({ invoices = [], medicineSales = [], expenses = [], messExpenses = [], inventory = [] }, start = '') => {
+export const profitLossLines = ({ invoices = [], medicineSales = [], expenses = [], messExpenses = [], inventory = [], internalUse = [], usage = [] }, start = '') => {
   const lines = [];
   const add = (date, group, category, amount, record, source) => {
     if (!date || (start && date < start)) return;
@@ -61,7 +52,7 @@ export const profitLossLines = ({ invoices = [], medicineSales = [], expenses = 
     i.invoice_type === 'IP' ? 'ip' : 'op', num(i.total_amount), i, 'invoice'));
   live(medicineSales).forEach(s => add(dayKey(s.sale_date || s.created_at), 'income',
     'medicine', num(s.total_amount), s, 'sale'));
-  purchaseLines(inventory).forEach(p => add(dayKey(p.date), 'cost', 'medicine_purchase', p.value, p, 'purchase'));
+  purchaseLines(inventory, stockOut({ medicineSales, internalUse, usage })).forEach(p => add(dayKey(p.date), 'cost', 'medicine_purchase', p.value, p, 'purchase'));
   live(messExpenses).forEach(e => add(dayKey(e.date || e.created_at), 'expense', 'mess', num(e.total_amount), e, 'mess'));
   live(expenses).forEach(e => {
     const category = expenseCategory(e.category);

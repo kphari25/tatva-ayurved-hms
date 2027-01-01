@@ -5,10 +5,12 @@ import { db } from '../lib/firebase';
 import { EXPENSE_CATEGORIES, categoryLabel, paymentModeLabel } from '../lib/expenses';
 import { profitLossLines, linesBetween, profitLossTotals, dayKey } from '../lib/accounts';
 import { live } from '../lib/payments';
+import { formatDateOnly } from '../lib/formatDate';
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import * as XLSX from 'xlsx';
 import { getPLStartDate, setPLStartDate } from '../lib/appSettings';
 import { saleQtyLabel } from '../lib/saleQty';
+import ProfitLossDetails from './ProfitLossDetails';
 
 // Categories added after the statement's fixed lines; each gets a line of its own.
 const EXTRA_COLORS = ['#0ea5e9', '#65a30d', '#8b5cf6', '#d946ef', '#0891b2', '#b45309', '#64748b', '#be123c', '#0f766e', '#a16207', '#4f46e5', '#db2777', '#475569'];
@@ -23,6 +25,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [expandedDay, setExpandedDay] = useState(null);
+  const [detail, setDetail] = useState(null); // which total's breakdown is open
 
   const [plData, setPLData] = useState({
     // Revenue
@@ -69,6 +72,9 @@ const ProfitLoss = ({ isAdmin = false }) => {
     inventoryLines: [],
     // One entry per expense counted in Operating Expenses (for the daily view)
     expenseEntries: [],
+    // The period's money lines and its dates, for the totals' breakdowns
+    lines: [],
+    period: '',
   });
 
   useEffect(() => {
@@ -142,19 +148,21 @@ const ProfitLoss = ({ isAdmin = false }) => {
       const to = dateFilter === 'custom' && customEndDate ? customEndDate : dayKey(endDate);
 
       // Load all data sources
-      const [invoices, inventory, messExpenses, expenses, medicineSales] = (await Promise.all([
+      const [invoices, inventory, messExpenses, expenses, medicineSales, internalUse, usage] = (await Promise.all([
         getDocs(collection(db, 'invoices')),
         getDocs(collection(db, 'inventory')),
         getDocs(collection(db, 'mess_expenses')),
         getDocs(collection(db, 'expenses')),
         getDocs(collection(db, 'medicine_sales')),
+        getDocs(collection(db, 'internal_use_bills')),
+        getDocs(collection(db, 'inventory_usage')),
       ])).map(snap => snap.docs.map(d => ({ ...d.data(), id: d.id })));
 
       // The figures come from the same calculation as the Financials page
       // (lib/accounts.js); the lines below are only for the Excel export and
       // the daily view.
       const lines = linesBetween(
-        profitLossLines({ invoices, inventory, messExpenses, expenses, medicineSales }, plStartDate),
+        profitLossLines({ invoices, inventory, messExpenses, expenses, medicineSales, internalUse, usage }, plStartDate),
         from, to,
       );
       const totals = profitLossTotals(lines);
@@ -314,6 +322,8 @@ const ProfitLoss = ({ isAdmin = false }) => {
         messExpenseLines,
         inventoryLines,
         expenseEntries,
+        lines,
+        period: `${formatDateOnly(from)} to ${formatDateOnly(to)}`,
       });
 
       console.log('✅ P&L data loaded');
@@ -399,8 +409,9 @@ const ProfitLoss = ({ isAdmin = false }) => {
     return [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date));
   }, [plData.expenseEntries]);
 
-  const StatCard = ({ title, value, icon: Icon, color, subtitle, trend }) => (
-    <div className="bg-white rounded-xl shadow-md p-6 border-l-4" style={{ borderColor: color }}>
+  const StatCard = ({ title, value, icon: Icon, color, subtitle, trend, onClick }) => (
+    <button type="button" onClick={onClick} title={`Show ${title} details`}
+      className="text-left bg-white rounded-xl shadow-md p-6 border-l-4 cursor-pointer hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-green-500" style={{ borderColor: color }}>
       <div className="flex items-center justify-between mb-2">
         <p className="text-sm font-medium text-gray-600">{title}</p>
         <div className="w-12 h-12 rounded-full flex items-center justify-center" style={{ backgroundColor: `${color}20` }}>
@@ -415,7 +426,8 @@ const ProfitLoss = ({ isAdmin = false }) => {
           <span>{Math.abs(trend).toFixed(1)}%</span>
         </div>
       )}
-    </div>
+      <p className="text-xs text-blue-600 mt-2">View details</p>
+    </button>
   );
 
   const COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#6366f1'];
@@ -532,6 +544,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
         <StatCard
           title="Total Revenue"
+          onClick={() => setDetail('revenue')}
           value={`₹${plData.totalRevenue.toLocaleString()}`}
           icon={IndianRupee}
           color="#10b981"
@@ -539,6 +552,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         />
         <StatCard
           title="Gross Profit"
+          onClick={() => setDetail('gross')}
           value={`₹${plData.grossProfit.toLocaleString()}`}
           icon={TrendingUp}
           color="#3b82f6"
@@ -546,6 +560,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         />
         <StatCard
           title="Total Expenses"
+          onClick={() => setDetail('expenses')}
           value={`₹${plData.totalExpenses.toLocaleString()}`}
           icon={TrendingDown}
           color="#ef4444"
@@ -553,12 +568,17 @@ const ProfitLoss = ({ isAdmin = false }) => {
         />
         <StatCard
           title="Net Profit"
+          onClick={() => setDetail('net')}
           value={`₹${plData.netProfit.toLocaleString()}`}
           icon={IndianRupee}
           color={plData.netProfit >= 0 ? '#10b981' : '#ef4444'}
           subtitle={`${plData.netProfitMargin.toFixed(1)}% margin`}
         />
       </div>
+
+      {detail && (
+        <ProfitLossDetails kind={detail} lines={plData.lines} period={plData.period} onClose={() => setDetail(null)} />
+      )}
 
       {/* Main P&L Statement */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
