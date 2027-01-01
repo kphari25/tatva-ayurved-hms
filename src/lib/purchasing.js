@@ -5,12 +5,13 @@
 
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from './firebase';
-import { getCurrentUser } from './expenses';
+import { getCurrentUser, isAdminUser } from './expenses';
+import { isApproverFor } from './approvers';
 
-// Same rule Purchase Management itself uses to decide who may approve a request
-// (kept identical on purpose — this must never be looser than that screen).
-export const canApprovePurchases = (user = getCurrentUser()) =>
-  Boolean(user.permissions?.includes('all') || user.email?.includes('admin'));
+// Who may approve or reject a purchase request: the Medicine approvers, with
+// admins as backup. firestore.rules enforces the same.
+export const canApprovePurchases = (approvers, user = getCurrentUser()) =>
+  isAdminUser(user) || isApproverFor(approvers, user.id, 'medicine');
 
 // rows: reorder rows with { name, code, recordId, stock, reorderLevel, unitCost, order, priority }
 export const createRequestFromReorder = async (rows, { preApproved = false } = {}) => {
