@@ -5,6 +5,7 @@
 import { money, live, isCancelled, billDue, expenseDue, advanceBalance } from './payments.js';
 import { dayKey } from './accounts.js';
 import { financialYearOf, financialYearRange } from './financialYear.js';
+import { valueOfStock } from './stockValue.js';
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -188,4 +189,4 @@ export const buildBalanceSheet = ({
 
 // Current stock valued at purchase price.
 export const stockValueOf = (inventory) => money(inventory.reduce(
-  (s, i) => s + Math.max(0, num(i.stock_quantity)) * num(i.purchase_price ?? i.purchase_rate), 0));
+  (s, i) => s + valueOfStock(i, i.purchase_price ?? i.purchase_rate), 0));

@@ -8,6 +8,7 @@ import {
 } from 'recharts';
 import InventoryCategoryModal from './InventoryCategoryModal';
 import { live } from '../lib/payments';
+import { isPackItem, valueOfStock } from '../lib/stockValue';
 
 const monthLabel = (year, month) => new Date(year, month, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 
@@ -131,16 +132,16 @@ const InventoryAnalytics = () => {
     let lowMovingItems = 0;
 
     items.forEach(item => {
-      const stock = parseFloat(item.stock_quantity) || 0;
       // purchase_price is the canonical field set via Add/Edit Medicine;
       // purchase_rate is what bulk Excel imports use (see ProfitLoss.jsx).
       const purchaseRate = parseFloat(item.purchase_price ?? item.purchase_rate) || 0;
       const mrp = parseFloat(item.MRP ?? item.mrp) || 0;
-      const stockValue = parseFloat(item.stock_value) || (stock * purchaseRate);
+      // A saved stock_value does not move when ml is used from a bottle.
+      const stockValue = (!isPackItem(item) && parseFloat(item.stock_value)) || valueOfStock(item, purchaseRate);
 
       totalValue += stockValue;
-      totalPurchasePrice += (stock * purchaseRate);
-      totalSalesPrice += (stock * mrp);
+      totalPurchasePrice += valueOfStock(item, purchaseRate);
+      totalSalesPrice += valueOfStock(item, mrp);
 
       if (isLowStockItem(item)) lowStockItems++;
       if (isOutOfStockItem(item)) outOfStock++;
@@ -167,7 +168,9 @@ const InventoryAnalytics = () => {
     const topItems = items
       .map(item => ({
         name: item.item_name?.substring(0, 20) || item.item_code,
-        value: parseFloat(item.stock_value) || 0,
+        value: isPackItem(item)
+          ? valueOfStock(item, item.purchase_price ?? item.purchase_rate)
+          : parseFloat(item.stock_value) || 0,
         stock: parseFloat(item.stock_quantity) || 0
       }))
       .sort((a, b) => b.value - a.value)
