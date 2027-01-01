@@ -69,6 +69,7 @@ const AccountsProfitLoss = ({ data }) => {
   const lines = profitLossLines({
     invoices: data.invoices, medicineSales: data.medicine_sales, expenses: data.expenses,
     messExpenses: data.mess_expenses, inventory: data.inventory,
+    internalUse: data.internal_use_bills, usage: data.inventory_usage,
   }, start);
   const years = [...new Set([financialYearOf(today), ...lines.map(l => financialYearOf(l.date))])].sort((a, b) => b - a);
   const totalsFor = (from, to) => profitLossTotals(linesBetween(lines, from, to));

@@ -17,7 +17,7 @@ import CashBankBook from './CashBankBook';
 
 const COLLECTIONS = [
   'invoices', 'medicine_sales', 'patient_advances', 'expenses', 'mess_expenses',
-  'cash_book_receipts', 'inventory', 'day_closes', 'fixed_assets', 'books_entries',
+  'cash_book_receipts', 'inventory', 'internal_use_bills', 'inventory_usage', 'day_closes', 'fixed_assets', 'books_entries',
 ];
 
 const TABS = [

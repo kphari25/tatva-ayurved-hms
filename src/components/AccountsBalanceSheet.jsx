@@ -60,6 +60,7 @@ const AccountsBalanceSheet = ({ data, book }) => {
     const profit = profitLossTotals(profitLossLines({
       invoices: data.invoices, medicineSales: data.medicine_sales, expenses: data.expenses,
       messExpenses: data.mess_expenses, inventory: data.inventory,
+      internalUse: data.internal_use_bills, usage: data.inventory_usage,
     }, start)).netProfit;
     return buildBalanceSheet({
       day, cash: closing.closingCash, bank: closing.closingBank, stockValue: stockValueOf(data.inventory),

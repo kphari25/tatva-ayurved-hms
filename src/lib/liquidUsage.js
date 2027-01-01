@@ -69,7 +69,7 @@ export const consume = (inv, ml) => {
   takeFromOpen();
   while (need > 0 && sealed > 0) {
     const bi = pickBatchIndex(batches);
-    if (bi >= 0) { batches[bi].quantity = Number(batches[bi].quantity) - 1; openBatch = batches[bi].batch_number || ''; }
+    if (bi >= 0) { batches[bi].quantity = Number(batches[bi].quantity) - 1; batches[bi].opened = (Number(batches[bi].opened) || 0) + 1; openBatch = batches[bi].batch_number || ''; }
     else openBatch = '';
     sealed -= 1;
     open += pack;
@@ -95,7 +95,10 @@ export const restore = (inv, ml, batchesUsed) => {
     open -= pack;
     sealed += 1;
     const b = batches.find(x => (x.batch_number || '') === lastBatch);
-    if (b) b.quantity = (Number(b.quantity) || 0) + 1;
+    if (b) {
+      b.quantity = (Number(b.quantity) || 0) + 1;
+      if (Number(b.opened) > 0) b.opened = Number(b.opened) - 1;
+    }
   }
   return { stock_quantity: sealed, open_balance: Math.round(open * 100) / 100, batches };
 };
