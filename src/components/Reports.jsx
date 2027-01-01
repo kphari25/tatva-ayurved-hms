@@ -11,6 +11,7 @@ import DailyPatientRegister from './DailyPatientRegister';
 import TherapistReport from './TherapistReport';
 import { live } from '../lib/payments';
 import { valueOfStock } from '../lib/stockValue';
+import { saleUnits } from '../lib/saleQty';
 
 const fmt = (n) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -198,14 +199,14 @@ const Reports = () => {
       (sale.items || []).forEach(item => {
         const key = (item.name || '').trim().toLowerCase();
         if (!key) return;
-        soldQtyByName[key] = (soldQtyByName[key] || 0) + (parseFloat(item.quantity) || 0);
+        soldQtyByName[key] = (soldQtyByName[key] || 0) + saleUnits(item);
       });
     });
 
     const fast = Object.entries(soldQtyByName)
       .map(([key, qty]) => {
         const invItem = rawData.inventory.find(i => (i.item_name || '').trim().toLowerCase() === key);
-        return { name: invItem?.item_name || key, qtySold: qty, currentStock: invItem?.stock_quantity ?? null };
+        return { name: invItem?.item_name || key, qtySold: Math.round(qty * 100) / 100, currentStock: invItem?.stock_quantity ?? null };
       })
       .sort((a, b) => b.qtySold - a.qtySold)
       .slice(0, 15);

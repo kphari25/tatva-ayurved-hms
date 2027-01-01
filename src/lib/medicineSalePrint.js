@@ -2,6 +2,7 @@ import { formatDateOnly } from './formatDate';
 import { fitToPageCss, fitToPageScript } from './printFit';
 import { escapeHtml as esc, escapeHtmlMultiline } from './escapeHtml';
 import { billDue, billPaid } from './payments';
+import { isMlLine, saleQtyLabel } from './saleQty';
 
 export const HOSPITAL = {
   name: 'Tatva Ayurved',
@@ -99,8 +100,8 @@ export const buildMedicineSalePrintHTML = (saleData, pageSize = 'A4', orientatio
         <td>${i + 1}</td>
         <td>${esc(r.name)}</td>
         <td style="text-align:center">${esc(r.batch_number || '—')}</td>
-        <td style="text-align:center">${esc(r.quantity)}</td>
-        <td style="text-align:right">₹${parseFloat(r.rate).toFixed(2)}</td>
+        <td style="text-align:center">${esc(saleQtyLabel(r))}</td>
+        <td style="text-align:right">₹${isMlLine(r) ? `${parseFloat(r.rate).toFixed(4)}/${esc(r.pack_unit || 'ml')}` : parseFloat(r.rate).toFixed(2)}</td>
         <td style="text-align:center">${r.gst_percentage != null ? `${esc(r.gst_percentage)}%` : '—'}</td>
         <td style="text-align:right">₹${(r.quantity * r.rate).toFixed(2)}</td>
       </tr>`).join('');

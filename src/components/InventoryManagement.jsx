@@ -17,6 +17,7 @@ import { GST_CATEGORIES, rateForGSTCategory, splitGST } from '../lib/gstCategori
 import { formatDateOnly } from '../lib/formatDate';
 import { isPackItem, valueOfStock } from '../lib/stockValue';
 import { live } from '../lib/payments';
+import { saleQtyLabel } from '../lib/saleQty';
 
 // Matches an Excel "GST Category" cell against a known category by key
 // ("standard"), full label ("Standard (Ayurvedic Medicine)"), or the short
@@ -623,7 +624,7 @@ const InventoryManagement = () => {
             sale_date: sale.sale_date,
             bill_number: sale.bill_number,
             customer_name: sale.customer_name,
-            quantity: line.quantity,
+            quantity: saleQtyLabel(line),
             rate: line.rate,
           });
         }

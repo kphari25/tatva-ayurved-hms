@@ -8,6 +8,7 @@ import { live } from '../lib/payments';
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import * as XLSX from 'xlsx';
 import { getPLStartDate, setPLStartDate } from '../lib/appSettings';
+import { saleQtyLabel } from '../lib/saleQty';
 
 // Categories added after the statement's fixed lines; each gets a line of its own.
 const EXTRA_COLORS = ['#0ea5e9', '#65a30d', '#8b5cf6', '#d946ef', '#0891b2', '#b45309', '#64748b', '#be123c', '#0f766e', '#a16207', '#4f46e5', '#db2777', '#475569'];
@@ -186,7 +187,7 @@ const ProfitLoss = ({ isAdmin = false }) => {
         Date: sale.sale_date || sale.created_at,
         'Bill No': sale.bill_number || '',
         Customer: sale.customer_name || '',
-        Items: (sale.items || []).map(it => `${it.name} x${it.quantity}`).join(', '),
+        Items: (sale.items || []).map(it => `${it.name} x${saleQtyLabel(it)}`).join(', '),
         Subtotal: parseFloat(sale.subtotal) || 0,
         GST: parseFloat(sale.gst_amount) || 0,
         Discount: parseFloat(sale.discount) || 0,

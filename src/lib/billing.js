@@ -10,6 +10,8 @@ import {
 } from './payments';
 import { uploadPaymentProof } from './paymentProof';
 import { checkReference, duplicateReferenceMessage, needsReference, referenceDocId } from './paymentReference';
+import { isMlLine } from './saleQty';
+import { restore } from './liquidUsage';
 
 const stamp = () => {
   const user = getCurrentUser();
@@ -134,15 +136,19 @@ export const cancelBill = (collectionName, id, { reason, refundMode, refundDate 
     }
     const stock = [];
     if (collectionName === 'medicine_sales') {
-      const sold = new Map();
+      const sold = new Map(); // inventory id → { bottles, ml }
       (bill.items || []).forEach(item => {
         const qty = parseFloat(item.quantity) || 0;
-        if (item.inventory_id && qty > 0) sold.set(item.inventory_id, (sold.get(item.inventory_id) || 0) + qty);
+        if (!item.inventory_id || !(qty > 0)) return;
+        const total = sold.get(item.inventory_id) || { bottles: 0, ml: 0 };
+        total[isMlLine(item) ? 'ml' : 'bottles'] += qty;
+        sold.set(item.inventory_id, total);
       });
-      for (const [inventoryId, qty] of sold) {
+      for (const [inventoryId, total] of sold) {
         const itemRef = doc(db, 'inventory', inventoryId);
         // A medicine since removed from the inventory has no stock to restore.
-        if ((await tx.get(itemRef)).exists()) stock.push({ ref: itemRef, qty });
+        const snap = await tx.get(itemRef);
+        if (snap.exists()) stock.push({ ref: itemRef, data: snap.data(), ...total });
       }
     }
 
@@ -155,9 +161,14 @@ export const cancelBill = (collectionName, id, { reason, refundMode, refundDate 
     advances.forEach(({ ref: advanceRef, data }) => tx.update(advanceRef, {
       applications: (data.applications || []).filter(a => a.bill_id !== id),
     }));
-    stock.forEach(({ ref: itemRef, qty }) => tx.update(itemRef, {
-      stock_quantity: increment(qty), last_updated: new Date().toISOString(),
-    }));
+    stock.forEach(({ ref: itemRef, data, bottles, ml }) => {
+      // ml goes back into the opened bottle; a full bottle's worth is sealed again.
+      const back = ml > 0 ? restore(data, ml) : null;
+      tx.update(itemRef, {
+        ...(back ? { ...back, stock_quantity: back.stock_quantity + bottles } : { stock_quantity: increment(bottles) }),
+        last_updated: new Date().toISOString(),
+      });
+    });
     logPayment(tx, 'bill_cancelled', {
       ...partyOf(collectionName === 'medicine_sales' ? 'medicine_sale' : 'invoice', bill, id),
       amount: billPaid(bill), reason: reason.trim(), refund_mode: returned > 0 ? refundMode : '',
