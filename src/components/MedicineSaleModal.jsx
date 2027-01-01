@@ -12,6 +12,8 @@ import { saveMedicineSale, assertReferenceFree, attachProofSafely } from '../lib
 import { checkProofFile } from '../lib/paymentProof';
 import { checkReference, needsReference, normalizeReference, paymentsNeedReference } from '../lib/paymentReference';
 import WhatsAppSendDialog from './WhatsAppSendDialog';
+import { hasPack, totalMl, sellMl } from '../lib/liquidUsage';
+import { isMlLine, perMlRate } from '../lib/saleQty';
 
 const emptyRow = () => ({ name: '', item_code: '', batch_number: '', quantity: 1, rate: 0, gst_percentage: 0, stock: null, inventory_id: '', id: Date.now() + Math.random() });
 
@@ -242,7 +244,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     ).slice(0, 8);
 
   const handleRowNameChange = (id, value) => {
-    setRows(prev => prev.map(r => r.id === id ? { ...r, name: value, item_code: '', batch_number: '', rate: 0, gst_percentage: 0, stock: null, inventory_id: '' } : r));
+    setRows(prev => prev.map(r => r.id === id ? { ...r, name: value, unit: '', item_code: '', batch_number: '', rate: 0, gst_percentage: 0, stock: null, inventory_id: '' } : r));
     setSuggestions(prev => ({ ...prev, [id]: getMedSuggestions(value) }));
     setOpenDropdown(id);
   };
@@ -254,6 +256,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
           ? {
               ...r,
               name: med.item_name || med.item_code,
+              unit: '',
               item_code: med.item_code || '',
               rate: basePriceFromMRP(med),
               gst_percentage: gstPercentForItem(med),
@@ -273,6 +276,18 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
 
   const handleRowChange = (id, field, value) => {
     setRows(prev => prev.map(r => r.id === id ? { ...r, [field]: value } : r));
+  };
+
+  // Sells a liquid by the bottle or by the ml; the price follows the choice.
+  const handleUnitChange = (id, unit) => {
+    setRows(prev => prev.map(r => {
+      const inv = r.id === id && inventory.find(m => m.id === r.inventory_id);
+      if (!inv) return r;
+      const bottleRate = basePriceFromMRP(inv);
+      return unit === 'ml'
+        ? { ...r, unit: 'ml', pack_size: Number(inv.pack_size), pack_unit: inv.pack_unit || 'ml', quantity: '', rate: perMlRate(bottleRate, inv.pack_size) }
+        : { ...r, unit: '', quantity: 1, rate: bottleRate };
+    }));
   };
 
   const handleRemoveRow = (id) => {
@@ -433,7 +448,8 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
       for (const item of items) {
         if (item.inventory_id && parseFloat(item.quantity) > 0) {
           try {
-            await updateDoc(doc(db, 'inventory', item.inventory_id), {
+            if (isMlLine(item)) await sellMl(item.inventory_id, parseFloat(item.quantity));
+            else await updateDoc(doc(db, 'inventory', item.inventory_id), {
               stock_quantity: increment(-parseFloat(item.quantity)),
               last_updated: new Date().toISOString(),
             });
@@ -455,7 +471,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
   };
 
   // ── Stock badge helper ──────────────────────────────────────
-  const StockBadge = ({ stock, qty }) => {
+  const StockBadge = ({ stock, qty, unit }) => {
     if (stock === null || stock === undefined) return null;
     const remaining = stock - (parseFloat(qty) || 0);
     if (stock === 0) return (
@@ -465,17 +481,17 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
     );
     if (remaining < 0) return (
       <span className="inline-flex items-center gap-1 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">
-        <AlertTriangle className="w-3 h-3" /> Only {stock} available
+        <AlertTriangle className="w-3 h-3" /> Only {stock} {unit} available
       </span>
     );
-    if (stock <= 10) return (
+    if (stock <= 10 && !unit) return (
       <span className="text-xs bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full font-medium">
         ⚠ Low stock: {stock} left
       </span>
     );
     return (
       <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">
-        ✓ In stock: {stock}
+        ✓ In stock: {stock} {unit}
       </span>
     );
   };
@@ -671,7 +687,10 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
             </div>
 
             <div ref={medRef} className="border border-gray-200 rounded-b-lg divide-y divide-gray-100">
-              {rows.map((row, idx) => (
+              {rows.map((row, idx) => {
+                const inv = row.inventory_id ? inventory.find(m => m.id === row.inventory_id) : null;
+                const ml = isMlLine(row);
+                return (
                 <div key={row.id} className="px-3 py-2 hover:bg-gray-50">
                   <div className="grid grid-cols-12 gap-2 items-center">
                     {/* Medicine search */}
@@ -726,12 +745,27 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
 
                     {/* Qty */}
                     <div className="col-span-2">
-                      <input
-                        type="number" min="1"
-                        value={row.quantity}
-                        onChange={e => handleRowChange(row.id, 'quantity', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm text-center focus:ring-2 focus:ring-teal-500 outline-none"
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number" min={ml ? '0' : '1'}
+                          value={row.quantity}
+                          onChange={e => handleRowChange(row.id, 'quantity', e.target.value)}
+                          placeholder={ml ? 'ml' : ''}
+                          aria-label={ml ? 'Quantity in ml' : 'Quantity'}
+                          className="w-full min-w-0 px-2 py-1.5 border border-gray-300 rounded-lg text-sm text-center focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
+                        {hasPack(inv) && (
+                          <select
+                            value={ml ? 'ml' : ''}
+                            onChange={e => handleUnitChange(row.id, e.target.value)}
+                            aria-label="Sell by"
+                            className="shrink-0 px-1 py-1.5 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-teal-500 outline-none"
+                          >
+                            <option value="">Bottle</option>
+                            <option value="ml">{inv.pack_unit || 'ml'}</option>
+                          </select>
+                        )}
+                      </div>
                     </div>
 
                     {/* Price (base, GST-exclusive) */}
@@ -744,7 +778,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                       />
                       {row.name && (
                         <span className="block text-[11px] text-gray-400 text-right mt-0.5">
-                          + {parseFloat(row.gst_percentage) || 0}% GST
+                          {ml ? `per ${row.pack_unit || 'ml'} ` : ''}+ {parseFloat(row.gst_percentage) || 0}% GST
                         </span>
                       )}
                     </div>
@@ -768,7 +802,7 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                   {/* Stock badge below row */}
                   {row.name && (
                     <div className="mt-1 ml-1 flex items-center gap-3">
-                      <StockBadge stock={row.stock} qty={row.quantity} />
+                      <StockBadge stock={ml && inv ? Math.round(totalMl(inv) * 100) / 100 : row.stock} qty={row.quantity} unit={ml ? row.pack_unit || 'ml' : ''} />
                       {/* Batch — pre-filled (earliest-expiring live batch), printed on
                           the bill; the item's known batches are offered as suggestions
                           but any batch number can be typed. */}
@@ -791,7 +825,8 @@ const MedicineSaleModal = ({ onClose, onSave, initialCustomer, initialMedicineNa
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

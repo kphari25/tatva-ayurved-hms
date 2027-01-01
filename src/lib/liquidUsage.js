@@ -53,7 +53,7 @@ const pickBatchIndex = (batches) => {
   return best;
 };
 
-const consume = (inv, ml) => {
+export const consume = (inv, ml) => {
   const pack = Number(inv.pack_size);
   let sealed = Number(inv.stock_quantity) || 0;
   let open = Number(inv.open_balance) || 0;
@@ -84,7 +84,7 @@ const consume = (inv, ml) => {
   };
 };
 
-const restore = (inv, ml, batchesUsed) => {
+export const restore = (inv, ml, batchesUsed) => {
   const pack = Number(inv.pack_size);
   let sealed = Number(inv.stock_quantity) || 0;
   let open = (Number(inv.open_balance) || 0) + ml;
@@ -99,6 +99,15 @@ const restore = (inv, ml, batchesUsed) => {
   }
   return { stock_quantity: sealed, open_balance: Math.round(open * 100) / 100, batches };
 };
+
+// Takes ml sold on a medicine bill out of the opened bottle, opening sealed
+// bottles as needed.
+export const sellMl = (inventoryId, ml) => runTransaction(db, async (tx) => {
+  const ref = doc(db, 'inventory', inventoryId);
+  const snap = await tx.get(ref);
+  if (!snap.exists()) throw new Error('That medicine is no longer in the inventory.');
+  tx.update(ref, { ...consume(snap.data(), Number(ml)).patch, last_updated: new Date().toISOString() });
+});
 
 const reverseUsage = async (usageId) => {
   await runTransaction(db, async (tx) => {

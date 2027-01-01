@@ -3,6 +3,7 @@
 // bills into per-medicine and per-day totals. Pure functions, no Firestore.
 
 import { localDateString } from './expenses';
+import { isMlLine, saleUnits } from './saleQty';
 
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -82,7 +83,7 @@ export const flattenLines = (sales) => {
     const date = saleDay(s);
     if (!date) return;
     (s.items || []).forEach((it, idx) => {
-      const qty = num(it.quantity);
+      const qty = saleUnits(it); // bottles, also for lines sold in ml
       if (!(qty > 0)) return;
       const line = {
         id: `${s.id}-${idx}`,
@@ -94,7 +95,7 @@ export const flattenLines = (sales) => {
         code: it.item_code || '',
         inventoryId: it.inventory_id || '',
         qty,
-        rate: num(it.rate),
+        rate: isMlLine(it) ? num(it.rate) * num(it.pack_size) : num(it.rate), // per bottle
       };
       line.value = line.qty * line.rate;
       line.key = medicineKey(line);
