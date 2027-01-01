@@ -11,6 +11,9 @@ import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc,
 import { IDLE_TIMEOUT_MS, MIN_IDLE_MINUTES, MAX_IDLE_MINUTES } from '../lib/useIdleLogout';
 import { peekNextEmployeeId, assignNextEmployeeId } from '../lib/employeeId';
 import { clearDoctorsCache } from '../lib/doctors';
+import { APPROVER_CATEGORIES, approverCategories } from '../lib/approvers';
+import { getCurrentUser, isAdminUser } from '../lib/expenses';
+import { useApprovers, setUserApprovals } from './useApprovers';
 
 // ==========================================
 // ROLE DEFINITIONS & PERMISSIONS
@@ -129,6 +132,9 @@ const UserManagement = () => {
   // hardcoded default every time.
   const [rolePermissions, setRolePermissions] = useState(DEFAULT_PERMISSIONS);
   const [editingGroupRole, setEditingGroupRole] = useState(null);
+  const approvers = useApprovers();
+  // Only an admin can change the Approver group (firestore.rules).
+  const canSetApprovers = isAdminUser(getCurrentUser());
 
   useEffect(() => {
     loadUsers();
@@ -203,6 +209,7 @@ const UserManagement = () => {
     if (!confirm('Are you sure you want to delete this user? This action cannot be undone.')) return;
     try {
       await deleteDoc(doc(db, 'users', userId));
+      if (canSetApprovers) await setUserApprovals(userId, []);
       clearDoctorsCache();
       alert('✅ User deleted successfully');
       loadUsers();
@@ -272,6 +279,7 @@ const UserManagement = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [saving, setSaving] = useState(false);
     const [showAdvancedPerms, setShowAdvancedPerms] = useState(false);
+    const [approverFor, setApproverFor] = useState(() => (editUser ? approverCategories(approvers, editUser.id) : []));
 
     const isDoctorRole = userData.roles.includes('doctor');
 
@@ -382,6 +390,11 @@ const UserManagement = () => {
           if (!pwRes.ok || !pwResult.success) {
             throw new Error(pwResult.error || 'Failed to set password');
           }
+        }
+
+        // Written only when changed, so the "you have been added" notice isn't repeated.
+        if (canSetApprovers && [...approverFor].sort().join() !== approverCategories(approvers, userId).sort().join()) {
+          await setUserApprovals(userId, approverFor);
         }
 
         if (editUser) {
@@ -581,6 +594,28 @@ const UserManagement = () => {
                 </p>
               )}
             </div>
+
+            {/* Approver group */}
+            {canSetApprovers && (
+              <div>
+                <h3 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-teal-600" /> Approver group
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {Object.entries(APPROVER_CATEGORIES).map(([key, category]) => (
+                    <label key={key} className="flex items-start gap-3 p-3 rounded-lg border border-gray-200 cursor-pointer hover:border-gray-300">
+                      <input type="checkbox" className="w-5 h-5 mt-0.5 text-teal-600 rounded"
+                        checked={approverFor.includes(key)}
+                        onChange={(e) => setApproverFor(prev => (e.target.checked ? [...prev, key] : prev.filter(k => k !== key)))} />
+                      <span>
+                        <span className="font-semibold text-gray-800 block">{category.label}</span>
+                        <span className="text-xs text-gray-500">{category.about}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Custom Permissions */}
             <div>
@@ -947,6 +982,22 @@ const UserManagement = () => {
       {/* ============================== */}
       {activeTab === 'roles' && (
         <div className="space-y-6">
+          <div className="bg-white border rounded-xl shadow-sm p-4">
+            <h3 className="font-bold text-gray-800">Approver group</h3>
+            <p className="text-sm text-gray-500 mb-3">Add or remove people by editing them in the Users tab. Admins can always approve.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {Object.entries(APPROVER_CATEGORIES).map(([key, category]) => {
+                const members = users.filter(u => approvers?.[key]?.includes(u.id));
+                return (
+                  <div key={key} className="border rounded-lg p-3">
+                    <p className="font-semibold text-gray-800">{category.label}</p>
+                    <p className="text-xs text-gray-500 mb-2">{category.about}</p>
+                    <p className="text-sm text-gray-700">{members.length ? members.map(u => u.name || u.email).join(', ') : 'Nobody yet'}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
           {/* Permission Matrix */}
           <div className="bg-white border rounded-xl shadow-sm overflow-hidden">
             <div className="p-4 border-b bg-gray-50">

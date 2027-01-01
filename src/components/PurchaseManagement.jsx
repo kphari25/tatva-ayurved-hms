@@ -9,6 +9,8 @@ import GoodsReceiptModal from './GoodsReceiptModal';
 import ViewPurchaseRequestModal from './ViewPurchaseRequestModal';
 import ViewPurchaseOrderModal from './ViewPurchaseOrderModal';
 import ImportInvoiceModal from './ImportInvoiceModal';
+import { canApprovePurchases } from '../lib/purchasing';
+import { useApprovers } from './useApprovers';
 
 const PurchaseManagement = () => {
   const [activeTab, setActiveTab] = useState('requests');
@@ -268,7 +270,7 @@ const PurchaseManagement = () => {
 // Purchase Requests Tab
 const PurchaseRequestsTab = ({ requests, loading, onApprove, onReload }) => {
   const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
-  const isApprover = currentUser.permissions?.includes('all') || currentUser.email?.includes('admin');
+  const isApprover = canApprovePurchases(useApprovers(), currentUser);
   const [viewingRequest, setViewingRequest] = useState(null);
 
   const handleApprove = async (request) => {
@@ -406,7 +408,10 @@ const PurchaseRequestsTab = ({ requests, loading, onApprove, onReload }) => {
                         </button>
                       </>
                     )}
-                    {request.status === 'approved' && (
+                    {request.po_created && (
+                      <span className="text-xs text-gray-600 self-center">PO {request.po_number}</span>
+                    )}
+                    {request.status === 'approved' && !request.po_created && (
                       <button
                         onClick={() => onApprove(request)}
                         className="px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700"

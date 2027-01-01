@@ -32,7 +32,8 @@ service cloud.firestore {
     match /settings/{settingDoc} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
-        && ((settingDoc != 'books_config' && settingDoc != 'accounts_books')
+        && ((settingDoc != 'books_config' && settingDoc != 'accounts_books' && settingDoc != 'approvers')
+            || (settingDoc == 'approvers' && request.auth.token.role in ['system_admin', 'admin', 'Admin'])
             || (settingDoc == 'books_config' && request.auth.token.role in ['system_admin', 'admin', 'Admin'])
             || (settingDoc == 'accounts_books' && request.auth.token.role in ['system_admin', 'admin', 'Admin', 'accountant']));
     }
@@ -53,6 +54,25 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Purchase requests: only a Medicine approver (the Approver group in
+    // settings/approvers) or an admin can approve or reject one, or change what
+    // an existing request asks for.
+    function isMedicineApprover() {
+      return request.auth.token.role in ['system_admin', 'admin', 'Admin']
+        || (exists(/databases/$(database)/documents/settings/approvers)
+            && request.auth.uid in get(/databases/$(database)/documents/settings/approvers).data.get('medicine', []));
+    }
+    match /purchase_requests/{request_id} {
+      allow read, delete: if request.auth != null;
+      allow create: if request.auth != null
+        && (request.resource.data.status == 'pending_approval' || isMedicineApprover());
+      allow update: if request.auth != null
+        && (isMedicineApprover()
+            || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                 'status', 'approval_by', 'approval_date', 'rejection_by', 'rejection_date',
+                 'rejection_reason', 'medicines', 'total_estimated']));
+    }
+
     match /{collection}/{document=**} {
       allow read, write: if request.auth != null
         && collection != 'expense_audit_log'
@@ -61,6 +81,7 @@ service cloud.firestore {
         && collection != 'payment_references'
         && collection != 'fixed_assets'
         && collection != 'books_entries'
+        && collection != 'purchase_requests'
         && collection != 'settings';
     }
 

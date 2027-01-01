@@ -10,6 +10,7 @@ import { flattenLines } from '../lib/salesAnalytics';
 import { buildMedicines, suggestReorder, stockRecords, EXPIRY_BUCKETS } from '../lib/inventoryHealth';
 import { canApprovePurchases, createRequestFromReorder } from '../lib/purchasing';
 import PurchaseOrderModal from './PurchaseOrderModal';
+import { useApprovers } from './useApprovers';
 import { live } from '../lib/payments';
 
 const n0 = (v) => (Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -71,7 +72,7 @@ const ReorderView = ({ medicines, coverDays, setCoverDays, targetDays, setTarget
   });
 
   // ── Hand-off to Purchase Management ──
-  const approver = canApprovePurchases();
+  const approver = canApprovePurchases(useApprovers());
   const [creating, setCreating] = useState(false);
   const [poRequest, setPoRequest] = useState(null); // request being turned into a PO
   const [result, setResult] = useState(null); // { kind: 'request' | 'po', ... }

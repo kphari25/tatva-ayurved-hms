@@ -44,6 +44,10 @@ import UserManagement, { getUserPermissions, hasModuleAccess } from './component
 import HRPayrollModule from './components/HRPayrollModule';
 import LeaveManagement from './components/LeaveManagement';
 import UserActivityReport from './components/UserActivityReport';
+import ApproverNotice from './components/ApproverNotice';
+import { useApprovers, usePendingPurchaseCount } from './components/useApprovers';
+import { isApproverFor } from './lib/approvers';
+import { canApprovePurchases } from './lib/purchasing';
 import Reports from './components/Reports';
 import DatabaseBackupRestore from './components/DatabaseBackupRestore';
 import { subscribeAdminSectionHidden, setAdminSectionHidden } from './lib/appSettings';
@@ -303,6 +307,13 @@ function App() {
   };
   const { secondsLeft: idleSecondsLeft, stayActive } = useIdleLogout(Boolean(currentUser), handleIdleTimeout, idleTimeoutMs);
 
+  // Approver group: a Medicine approver gets Purchase Management even if their
+  // own group doesn't include it, and sees how many requests are waiting.
+  const approvers = useApprovers(Boolean(currentUser));
+  const mayApprovePurchases = Boolean(currentUser) && canApprovePurchases(approvers, currentUser);
+  const pendingPurchases = usePendingPurchaseCount(mayApprovePurchases);
+  const approvesMedicine = isApproverFor(approvers, currentUser?.id, 'medicine');
+
   // Hiding needs no gate — it only narrows access. Showing the section
   // again is what needs the passcode, so a passcode prompt opens instead
   // of toggling immediately whenever the section is currently hidden.
@@ -346,6 +357,7 @@ function App() {
     if (!currentUser) return false;
     if (currentUser.role === 'system_admin' || currentUser.role === 'admin' || currentUser.role === 'Admin') return true;
     if (currentUser.permissions?.includes('all')) return true;
+    if (moduleId === 'purchase' && approvesMedicine) return true;
     const userPerms = getUserPermissions(currentUser);
     return userPerms.includes(moduleId);
   };
@@ -438,6 +450,11 @@ function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {currentUser.id && (
+        <ApproverNotice key={currentUser.id} userId={currentUser.id} approvers={approvers} pending={pendingPurchases}
+          onReview={() => setCurrentView('purchase')} />
       )}
 
       {/* Mobile sidebar backdrop */}
@@ -543,6 +560,11 @@ function App() {
               >
                 {Icon && <Icon className="w-5 h-5" />}
                 <span className="flex-1 text-left">{item.label}</span>
+                {item.id === 'purchase' && pendingPurchases > 0 && (
+                  <span className="px-2 py-0.5 bg-amber-400 text-gray-900 text-xs font-bold rounded-full" title="Purchase requests waiting for approval">
+                    {pendingPurchases}
+                  </span>
+                )}
                 {item.badge && (
                   <span className="px-2 py-0.5 bg-red-500 text-white text-xs rounded-full">
                     {item.badge}
