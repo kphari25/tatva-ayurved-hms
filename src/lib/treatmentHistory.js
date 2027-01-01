@@ -8,7 +8,7 @@ import { formatDateOnly, todayLocalDateStr } from './formatDate';
 // clinical printouts.
 export const withoutPrices = (text) => String(text ?? '').replace(/\s*\(₹[\d,.]+\)/g, '').trim();
 
-// [{ date, treatments: [text, …] }], oldest date first. Entries without a
+// [{ date, treatments: [text, …] }], latest date first. Entries without a
 // treatment are left out, as are future-dated ones ("Treatment Days" creates
 // them ahead of time, so nothing has been performed yet).
 export const buildTreatmentDays = ({ opVisits = [], ipDaily = [], followUps = [] }, today = todayLocalDateStr()) => {
@@ -23,7 +23,7 @@ export const buildTreatmentDays = ({ opVisits = [], ipDaily = [], followUps = []
       treatment: withoutPrices(text),
     }))
     .filter(e => e.date && e.date <= today && e.treatment)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.order.localeCompare(b.order));
+    .sort((a, b) => b.date.localeCompare(a.date) || b.order.localeCompare(a.order));
 
   const days = [];
   entries.forEach(({ date, treatment }) => {

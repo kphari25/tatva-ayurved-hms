@@ -12,6 +12,7 @@ import PackagePickerButton, { packageTreatmentDetails } from './PackagePickerBut
 import TreatmentItemsList from './TreatmentItemsList';
 import { summarizeMedicineItems } from '../lib/medicineSummary';
 import { entryHasContent, sortFollowUps } from '../lib/followUps';
+import { newestFirst } from '../lib/newestFirst';
 import { handleContainerEnter } from '../lib/formKeyNav';
 import { formatDateOnly } from '../lib/formatDate';
 
@@ -187,7 +188,7 @@ export const FollowUpTab = ({ followUp, doctorName, containerRef }) => {
         </div>
       ) : (
         <div className="space-y-3">
-          {sortFollowUps(followUps).map(f => (
+          {newestFirst(sortFollowUps(followUps)).map(f => (
             <div key={f.id} className={`border rounded-xl overflow-hidden ${editingId === f.id ? 'border-teal-400 ring-1 ring-teal-200' : 'border-gray-200'}`}>
               <div className="bg-gray-50 px-4 py-2 flex items-center justify-between">
                 <div className="flex items-center gap-2">

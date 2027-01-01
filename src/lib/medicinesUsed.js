@@ -10,7 +10,7 @@ const namesOf = (entry, text) => {
   return rows.length ? rows : String(text ?? '').split(/[;\n]/);
 };
 
-// [{ date, medicines: [name, …] }], oldest date first. A medicine entered more
+// [{ date, medicines: [name, …] }], latest date first. A medicine entered more
 // than once on a day — however it was capitalised or spaced — is listed once
 // for that day. Days without a medicine are left out, as are future-dated ones
 // ("Treatment Days" creates them ahead of time, so nothing has been given yet).
@@ -26,7 +26,7 @@ export const buildMedicineDays = ({ opVisits = [], ipDaily = [], followUps = [] 
       names: namesOf(e, text),
     }))
     .filter(e => e.date && e.date <= today)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.order.localeCompare(b.order));
+    .sort((a, b) => b.date.localeCompare(a.date) || b.order.localeCompare(a.order));
 
   const days = new Map();
   entries.forEach(({ date, names }) => {
